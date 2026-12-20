@@ -1,0 +1,92 @@
+# Toolchain and tasks for diskhound monorepo (macOS app + CLI + website).
+# Run `mise install` once, then `mise tasks` (or `mise run menu`).
+# Swift itself is not managed by mise: macOS tasks use Xcode/CLT system Swift so macOS SDK & SwiftUI work reliably.
+
+[tools]
+bun = "1.3.3"
+gum = "0.17.0"
+
+# ─── Workspace ───────────────────────────────────────────────────────────────
+
+[tasks.menu]
+description = "Pick and run a task interactively with gum"
+run = "./scripts/menu.sh"
+
+[tasks.prototypes]
+description = "Open interactive prototype layout boards"
+run = "./scripts/prototypes.sh"
+
+[tasks.dev]
+description = "Start the macOS dev app"
+depends = ["macos:dev"]
+
+[tasks.build]
+description = "Build macOS release binaries and website"
+depends = ["macos:build", "website:build"]
+
+[tasks.test]
+description = "Run macOS tests and shell syntax checks"
+run = [
+  "mise run macos:test",
+  "bash -n scripts/*.sh macos/scripts/*.sh",
+]
+
+[tasks.clean]
+description = "Clean macOS and website build artifacts"
+depends = ["macos:clean", "website:clean"]
+
+[tasks."assets:sync"]
+description = "Generate and distribute macOS app/menubar icons and website favicons from design/"
+run = "./scripts/sync-assets.sh"
+
+# ─── macOS ───────────────────────────────────────────────────────────────────
+
+[tasks."macos:dev"]
+description = "Build debug binaries, assemble dev Diskhound.app, restart, and launch it"
+run = "./macos/scripts/dev.sh"
+
+[tasks."macos:build"]
+description = "Build macOS app and CLI (release)"
+dir = "macos"
+run = "swift build -c release"
+
+[tasks."macos:build:debug"]
+description = "Build macOS app and CLI (debug)"
+dir = "macos"
+run = "swift build"
+
+[tasks."macos:test"]
+description = "Run macOS SwiftPM test suite"
+dir = "macos"
+run = "swift test"
+
+[tasks."macos:clean"]
+description = "Clean macOS SwiftPM build artifacts"
+dir = "macos"
+run = "rm -rf .build dist"
+
+[tasks."macos:install"]
+description = "Build release bundle and install /Applications/Diskhound.app + ~/.local/bin/diskhound"
+run = "./macos/scripts/install.sh"
+
+[tasks."macos:cli"]
+description = "Run the diskhound CLI (pass args after --, e.g. mise run macos:cli -- status)"
+dir = "macos"
+run = "swift run diskhound"
+
+# ─── Website ─────────────────────────────────────────────────────────────────
+
+[tasks."website:dev"]
+description = "Start the website Vite dev server (http://localhost:4321)"
+dir = "website"
+run = "bun run dev"
+
+[tasks."website:build"]
+description = "Build the website into website/dist"
+dir = "website"
+run = "bun run build"
+
+[tasks."website:clean"]
+description = "Clean website build output"
+dir = "website"
+run = "bun run clean"

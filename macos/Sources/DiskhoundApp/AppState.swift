@@ -1,0 +1,413 @@
+import Foundation
+import SwiftUI
+import AppKit
+import Observation
+import ServiceManagement
+import UserNotifications
+import DiskhoundCore
+
+public enum TrajectoryRange: String, CaseIterable, Identifiable {
+    case day = "24h"
+    case week = "7d"
+    case month = "30d"
+
+    public var id: String { rawValue }
+    public var hours: Double {
+        switch self {
+        case .day: return 24
+        case .week: return 24 * 7
+        case .month: return 24 * 30
+        }
+    }
+}
+
+public enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system = "System"
+    case light = "Light"
+    case dark = "Dark"
+
+    public var id: String { rawValue }
+
+    public var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+public enum CapacityUnitMode: String, CaseIterable, Identifiable {
+    case decimal = "GB (1000)"
+    case binary = "GiB (1024)"
+
+    public var id: String { rawValue }
+}
+
+public enum InterfaceLanguage: String, CaseIterable, Identifiable {
+    case english = "English"
+    case chinese = "简体中文"
+
+    public var id: String { rawValue }
+}
+
+@MainActor
+@Observable
+final class AppState {
+    var snapshot: DiskSnapshot?
+    var level: DiskAlertLevel = .ok
+    var directoryDeltas: [DirectoryDelta] = []
+    var historySamples: [DiskSnapshot] = []
+    var recentAlerts: [AlertRecord] = []
+    var recipes: [CleanupRecipe] = []
+    var recipeEstimates: [String: Int64] = [:]
+    var config: DiskhoundConfig = DiskhoundConfig()
+    var selectedRange: TrajectoryRange = .day
+    var isScanning: Bool = false
+    var lastError: String?
+    var testAlertStatus: String?
+    var launchAtLogin: Bool = false
+
+    // Persisted UI preferences
+    var appearanceMode: AppearanceMode {
+        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "dh.appearanceMode") }
+    }
+    var capacityUnitMode: CapacityUnitMode {
+        didSet { UserDefaults.standard.set(capacityUnitMode.rawValue, forKey: "dh.capacityUnitMode") }
+    }
+    var interfaceLanguage: InterfaceLanguage {
+        didSet { UserDefaults.standard.set(interfaceLanguage.rawValue, forKey: "dh.interfaceLanguage") }
+    }
+    var showSpaceInMenuBar: Bool {
+        didSet { UserDefaults.standard.set(showSpaceInMenuBar, forKey: "dh.showSpaceInMenuBar") }
+    }
+    var showInDock: Bool {
+        didSet {
+            UserDefaults.standard.set(showInDock, forKey: "dh.showInDock")
+            applyDockVisibility()
+        }
+    }
+
+    private var service: WatchdogService?
+    private var monitorTask: Task<Void, Never>?
+    private var lastRenderedDockGauge: DiskGaugeState?
+    private static let builtInRecipeIDs: Set<String> = Set(CleanupRecipe.defaultRecipes.map(\.id))
+    private static let partialPruneRecipeIDs: Set<String> = ["pnpm-store-prune", "docker-prune", "old-user-logs"]
+
+    init() {
+        let defaults = UserDefaults.standard
+        self.appearanceMode = defaults.string(forKey: "dh.appearanceMode").flatMap(AppearanceMode.init) ?? .system
+        self.capacityUnitMode = defaults.string(forKey: "dh.capacityUnitMode").flatMap(CapacityUnitMode.init) ?? .decimal
+        self.interfaceLanguage = defaults.string(forKey: "dh.interfaceLanguage").flatMap(InterfaceLanguage.init) ?? .english
+        if defaults.object(forKey: "dh.showSpaceInMenuBar") != nil {
+            self.showSpaceInMenuBar = defaults.bool(forKey: "dh.showSpaceInMenuBar")
+        } else {
+            self.showSpaceInMenuBar = true
+        }
+        if defaults.object(forKey: "dh.showInDock") != nil {
+            self.showInDock = defaults.bool(forKey: "dh.showInDock")
+        } else {
+            self.showInDock = true
+        }
+
+        applyDockVisibility()
+        updateDockIcon(force: true)
+
+        do {
+            let svc = try WatchdogService()
+            self.service = svc
+            self.config = svc.configStore.loadConfig()
+            self.recipes = svc.configStore.loadRecipes()
+            self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            requestNotificationPermissionIfBundled()
+            startMonitoring()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func applyDockVisibility() {
+        let policy: NSApplication.ActivationPolicy = showInDock ? .regular : .accessory
+        if let app = NSApp, app.activationPolicy() != policy {
+            app.setActivationPolicy(policy)
+        }
+        if showInDock {
+            updateDockIcon(force: true)
+        }
+    }
+
+    var gaugeState: DiskGaugeState {
+        DiskGaugeState.evaluate(snapshot: snapshot, config: config)
+    }
+
+    func updateDockIcon(force: Bool = false) {
+        let current = gaugeState
+        guard force || current != lastRenderedDockGauge else { return }
+        lastRenderedDockGauge = current
+        guard let app = NSApp else { return }
+        app.applicationIconImage = DynamicIconRenderer.renderIcon(
+            gauge: current,
+            size: NSSize(width: 512, height: 512),
+            style: .dock
+        )
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        appearanceMode.colorScheme
+    }
+
+    var menuBarTitle: String {
+        guard let snapshot else { return "--" }
+        return formatCompact(snapshot.hardAvailableBytes)
+    }
+
+    var configDirectoryURL: URL {
+        service?.configStore.paths.configDirectory ?? DiskhoundPaths.default.configDirectory
+    }
+
+    var totalReclaimableEstimateBytes: Int64 {
+        recipeEstimates.reduce(0) { acc, pair in
+            Self.partialPruneRecipeIDs.contains(pair.key) ? acc : acc + pair.value
+        }
+    }
+
+    func isPartialPruneRecipe(_ recipe: CleanupRecipe) -> Bool {
+        Self.partialPruneRecipeIDs.contains(recipe.id)
+    }
+
+    func isCustomRecipe(_ recipe: CleanupRecipe) -> Bool {
+        !Self.builtInRecipeIDs.contains(recipe.id)
+    }
+
+    // MARK: - Unit-aware Byte Formatting
+
+    func formatHuman(_ bytes: Int64) -> String {
+        guard capacityUnitMode == .binary else {
+            return ByteFormatting.human(bytes)
+        }
+        return Self.formatBinary(bytes, compact: false)
+    }
+
+    func formatCompact(_ bytes: Int64) -> String {
+        guard capacityUnitMode == .binary else {
+            return ByteFormatting.compact(bytes)
+        }
+        return Self.formatBinary(bytes, compact: true)
+    }
+
+    func formatSignedDelta(_ delta: Int64) -> String {
+        guard capacityUnitMode == .binary else {
+            return ByteFormatting.signedDelta(delta)
+        }
+        if delta == 0 { return "0" }
+        let sign = delta > 0 ? "+" : "-"
+        let mag = abs(delta)
+        return sign + Self.formatBinary(mag, compact: true)
+    }
+
+    private static func formatBinary(_ bytes: Int64, compact: Bool) -> String {
+        let sign = bytes < 0 ? "-" : ""
+        let absVal = Double(abs(bytes))
+        let kib = 1024.0
+        let mib = kib * 1024.0
+        let gib = mib * 1024.0
+        let tib = gib * 1024.0
+
+        if absVal >= tib {
+            return String(format: "%@%.2f%@", sign, absVal / tib, compact ? "Ti" : " TiB")
+        } else if absVal >= gib {
+            let v = absVal / gib
+            return String(format: v >= 100 ? "%@%.0f%@" : "%@%.1f%@", sign, v, compact ? "Gi" : " GiB")
+        } else if absVal >= mib {
+            return String(format: "%@%.0f%@", sign, absVal / mib, compact ? "Mi" : " MiB")
+        } else if absVal >= kib {
+            return String(format: "%@%.0f%@", sign, absVal / kib, compact ? "Ki" : " KiB")
+        } else {
+            return "\(sign)\(abs(bytes))\(compact ? "B" : " B")"
+        }
+    }
+
+    func startMonitoring() {
+        monitorTask?.cancel()
+        monitorTask = Task { [weak self] in
+            guard let self else { return }
+            await self.scanNow(forceDirectories: true)
+            await self.refreshRecipeEstimates()
+            while !Task.isCancelled {
+                let interval = max(10, self.config.sampleIntervalSeconds)
+                try? await Task.sleep(for: .seconds(interval))
+                if Task.isCancelled { break }
+                await self.scanNow(forceDirectories: false)
+            }
+        }
+    }
+
+    func scanNow(forceDirectories: Bool = true) async {
+        guard let service else { return }
+        isScanning = true
+        defer { isScanning = false }
+
+        do {
+            let notifier = Self.makeLocalNotifier()
+            let result = try await service.performTick(
+                forceDirectoryScan: forceDirectories,
+                evaluateAlerts: true,
+                localNotifier: notifier
+            )
+            self.config = service.configStore.loadConfig()
+            self.recipes = service.configStore.loadRecipes()
+            self.snapshot = result.snapshot
+            self.level = result.level
+            self.directoryDeltas = result.directoryDeltas
+            self.lastError = nil
+            updateDockIcon()
+            reloadHistory()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func reloadFromDisk() {
+        guard let service else { return }
+        self.config = service.configStore.loadConfig()
+        self.recipes = service.configStore.loadRecipes()
+        if let snap = snapshot {
+            self.level = AlertEvaluator.classify(
+                hardAvailableGB: snap.hardAvailableGB,
+                warningGB: config.warningGB,
+                criticalGB: config.criticalGB
+            )
+        }
+        updateDockIcon()
+        reloadHistory()
+        Task { await refreshRecipeEstimates() }
+    }
+
+    func reloadHistory() {
+        guard let service else { return }
+        let since = Date().addingTimeInterval(-selectedRange.hours * 3600.0)
+        self.historySamples = (try? service.historyStore.fetchDiskSamples(since: since)) ?? []
+        self.recentAlerts = (try? service.historyStore.fetchRecentAlerts(limit: 20)) ?? []
+    }
+
+    func refreshRecipeEstimates() async {
+        let currentRecipes = self.recipes
+        let estimates = await Task.detached(priority: .utility) {
+            var map: [String: Int64] = [:]
+            for r in currentRecipes where !r.targetPaths.isEmpty {
+                map[r.id] = DirectoryScanner.estimatePathsBytes(r.targetPaths)
+            }
+            return map
+        }.value
+        self.recipeEstimates = estimates
+    }
+
+    func saveConfig(_ newConfig: DiskhoundConfig) {
+        guard let service else { return }
+        do {
+            try service.configStore.saveConfig(newConfig)
+            self.config = newConfig
+            if let snap = snapshot {
+                self.level = AlertEvaluator.classify(
+                    hardAvailableGB: snap.hardAvailableGB,
+                    warningGB: newConfig.warningGB,
+                    criticalGB: newConfig.criticalGB
+                )
+            }
+            updateDockIcon()
+            self.lastError = nil
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func saveRecipe(_ recipe: CleanupRecipe) {
+        guard let service else { return }
+        var updated = recipes
+        if let idx = updated.firstIndex(where: { $0.id == recipe.id }) {
+            updated[idx] = recipe
+        } else {
+            updated.append(recipe)
+        }
+        do {
+            try service.configStore.saveRecipes(updated)
+            self.recipes = updated
+            self.lastError = nil
+            Task { await refreshRecipeEstimates() }
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func deleteRecipe(id: String) {
+        guard let service else { return }
+        var updated = recipes
+        updated.removeAll { $0.id == id }
+        do {
+            try service.configStore.saveRecipes(updated)
+            self.recipes = updated
+            self.recipeEstimates.removeValue(forKey: id)
+            self.lastError = nil
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func sendTestAlert() async {
+        guard let service else { return }
+        testAlertStatus = "Sending..."
+        do {
+            let (_, outcome) = try await service.sendTestAlert(localNotifier: Self.makeLocalNotifier())
+            if outcome.delivered {
+                testAlertStatus = "Delivered successfully"
+            } else if outcome.errors.isEmpty {
+                testAlertStatus = "No alert channel enabled (configure Command Hook, Webhook, or Local Notifications)"
+            } else {
+                testAlertStatus = "Failed: " + outcome.errors.joined(separator: "; ")
+            }
+            reloadHistory()
+        } catch {
+            testAlertStatus = "Error: \(error.localizedDescription)"
+        }
+    }
+
+    func runCleanup(_ recipe: CleanupRecipe) async -> CleanupRunResult {
+        let volumePath = config.volumePath
+        let result = await Task.detached(priority: .userInitiated) {
+            CleanupExecutor.run(recipe: recipe, volumePath: volumePath)
+        }.value
+        await scanNow(forceDirectories: true)
+        await refreshRecipeEstimates()
+        return result
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            self.lastError = "Launch at login failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func requestNotificationPermissionIfBundled() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private static func makeLocalNotifier() -> (@Sendable (String, String) -> Void)? {
+        guard Bundle.main.bundleIdentifier != nil else { return nil }
+        return { title, body in
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(req)
+        }
+    }
+}

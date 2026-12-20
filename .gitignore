@@ -1,0 +1,12 @@
+# macOS / SwiftPM
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+dist/
+
+# Website / Bun
+node_modules/
+
+# OS
+.DS_Store
