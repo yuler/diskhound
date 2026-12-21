@@ -4,7 +4,7 @@ import DiskhoundCore
 
 struct OverviewView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var hoveredSample: DiskSnapshot?
     @State var interval: ClosedRange<Date>?
     @State var selectedDeltas: [DirectoryDelta]?
@@ -34,6 +34,7 @@ struct OverviewView: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(t.win)
+        .environment(\.scanFeedback, appState.scanFeedback)
         .task(id: appState.historySamples.last?.timestamp) {
             guard let last = appState.historySamples.last else { live = false; return }
             let remaining = Double(appState.config.sampleIntervalSeconds) * 2 + last.timestamp.timeIntervalSinceNow

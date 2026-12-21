@@ -107,7 +107,7 @@ struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 14) {
             // Header
             HStack(spacing: 8) {
-                AppLogoView(size: 20, gauge: appState.gaugeState)
+                HoundFeedback(appState: appState)
                 Text("Diskhound")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(t.fg)
@@ -244,7 +244,7 @@ struct MenuBarPopoverView: View {
             // Footer Actions
             HStack {
                 Button {
-                    Task { await appState.scanNow(forceDirectories: true) }
+                    Task { await appState.manualScan() }
                 } label: {
                     HStack(spacing: 5) {
                         if appState.isScanning {
@@ -295,6 +295,7 @@ struct MenuBarPopoverView: View {
         }
         .padding(16)
         .frame(width: 340)
+        .environment(\.scanFeedback, appState.scanFeedback)
         .background(t.win)
     }
 }
@@ -330,7 +331,7 @@ struct DashboardView: View {
                 if let date = appState.snapshot?.timestamp {
                     Text(date, style: .time).font(.caption).foregroundStyle(.secondary)
                 }
-                Button { Task { await appState.scanNow() } } label: {
+                Button { Task { await appState.manualScan() } } label: {
                     Label(l.t("Scan", "扫描"), systemImage: "arrow.clockwise")
                 }.disabled(appState.isScanning)
                 if appState.isScanning { ProgressView().controlSize(.small) }

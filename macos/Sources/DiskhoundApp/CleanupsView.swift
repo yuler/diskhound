@@ -78,6 +78,7 @@ struct CleanupsView: View {
             }
             if let result = appState.lastRun, appState.running.isEmpty {
                 CleanupSummary(appState: appState, result: result)
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -109,6 +110,7 @@ struct CleanupsView: View {
                 }
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.6), value: appState.running.isEmpty)
         .padding(.horizontal, 22)
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
