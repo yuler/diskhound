@@ -7,6 +7,7 @@ on:
       - "website/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -42,6 +43,11 @@ jobs:
       - name: Build
         run: bun run build
 
+      - name: Restore published update metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ../scripts/release/pages.py dist
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -58,3 +64,19 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Verify public update metadata
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft == false and .prerelease == false) | .assets[] | select(.name == "appcast.xml")][0].digest // ""')
+          if [[ -z "$latest" ]]; then exit 0; fi
+          for attempt in {1..12}; do
+            if curl --fail --silent --location "${SITE%/}/appcast.xml?run=$GITHUB_RUN_ID-$attempt" -o feed.xml &&
+              echo "${latest#sha256:}  feed.xml" | sha256sum -c -; then
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1

@@ -1,14 +1,17 @@
 name: CI
 
 on:
-  push:
-    branches: ["main"]
+  workflow_call:
   pull_request:
-    branches: ["main"]
+  push:
+    branches: [main]
+    paths-ignore:
+      - "macos/**"
+      - "scripts/release/**"
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +33,12 @@ jobs:
 
       - name: Build Swift targets
         run: swift build
+
+      - name: Exercise a signed Sparkle delta with a disposable key
+        run: |
+          tools=$(find .build/artifacts -name generate_appcast -type f -print -quit)
+          test -x "$tools"
+          SPARKLE_BIN="$(dirname "$tools")" bash ../scripts/release/smoke.sh "$(swift build --show-bin-path)"
 
   website:
     name: Website (typecheck & build)
@@ -63,4 +72,6 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Check shell script syntax
-        run: bash -n scripts/*.sh macos/scripts/*.sh
+        run: |
+          for script in scripts/*.sh scripts/release/*.sh macos/scripts/*.sh; do bash -n "$script"; done
+          python3 -B -m unittest discover -s scripts/release

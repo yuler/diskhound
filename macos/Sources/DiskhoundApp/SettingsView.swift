@@ -7,6 +7,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     case monitoring = "Monitoring"
     case directories = "Directories"
     case alerts = "Alerts"
+    case updates, about
     case config = "Config"
 
     var id: String { rawValue }
@@ -17,6 +18,8 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .monitoring: return "slider.horizontal.3"
         case .directories: return "folder"
         case .alerts: return "bell"
+        case .updates: return "arrow.triangle.2.circlepath"
+        case .about: return "info.circle"
         case .config: return "doc.text"
         }
     }
@@ -27,7 +30,9 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .monitoring: return l.t("Monitoring", "监控")
         case .directories: return l.t("Directories", "目录")
         case .alerts: return l.t("Alerts", "告警")
-        case .config: return l.t("Config", "配置")
+        case .updates: return l.t("Updates", "更新")
+        case .about: return l.t("About", "关于")
+        case .config: return l.t("Advanced", "高级")
         }
     }
 }
@@ -70,7 +75,7 @@ struct SettingsView: View {
     private func sidebar(_ t: ThemeTokens) -> some View {
         let l = appState.l10n
         return VStack(alignment: .leading, spacing: 14) {
-            sidebarGroup(l.t("App", "应用"), items: [.general], t: t)
+            sidebarGroup(l.t("App", "应用"), items: [.general, .updates, .about], t: t)
             sidebarGroup("Diskhound", items: [.monitoring, .directories, .alerts, .config], t: t)
 
             Spacer()
@@ -139,8 +144,11 @@ struct SettingsView: View {
                     directoriesSection(t)
                 case .alerts:
                     alertsSection(t)
+                case .updates: UpdateSettings(appState: appState)
+                case .about: AboutSettings(appState: appState)
                 case .config:
                     configSection(t)
+                    CLIInstaller(l: appState.l10n)
                 }
             }
             .padding(.horizontal, 20)

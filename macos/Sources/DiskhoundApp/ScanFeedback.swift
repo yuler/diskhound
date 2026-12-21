@@ -34,9 +34,10 @@ struct HoundFeedback: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var appState: AppState
     var body: some View {
+        let reduced = reduceMotion
         AppLogoView(size: 20, gauge: appState.gaugeState)
             .keyframeAnimator(initialValue: 0.0, trigger: "\(appState.scanFeedback)-\(appState.level.rawValue)") { view, angle in
-                view.rotationEffect(.degrees(reduceMotion ? 0 : angle))
+                view.rotationEffect(.degrees(reduced ? 0 : angle))
             } keyframes: { _ in
                 CubicKeyframe(-12, duration: 0.18)
                 CubicKeyframe(6, duration: 0.17)

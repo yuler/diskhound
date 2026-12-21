@@ -1,3 +1,4 @@
+import { ReleaseDownload } from "@/components/ReleaseDownload";
 import { useState } from "react";
 import { Check, Copy, MousePointerClick, Play } from "lucide-react";
 import { DashboardWindow } from "@/components/DashboardWindow";
@@ -44,6 +45,8 @@ export function HeroSection({ locale, copy }: HeroSectionProps) {
         <p className="mx-auto max-w-[600px] text-[16px] text-muted-foreground sm:text-[17px]">
           {copy.hero.subtitle}
         </p>
+
+        <ReleaseDownload locale={locale} />
 
         <div className="mx-auto mt-7 flex w-fit flex-wrap items-center justify-center gap-3">
           <Dialog>
