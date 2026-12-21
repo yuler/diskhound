@@ -69,9 +69,11 @@ struct CleanupsView: View {
                 }
             }
 
+            TextField(l.t("Find playbook", "搜索清理方案"), text: $appState.cleanupQuery)
+                .textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(appState.recipes) { recipe in
+                    ForEach(appState.recipes.filter { appState.cleanupQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(appState.cleanupQuery) }) { recipe in
                         if recipe.id != appState.recipes.first?.id { HairlineDivider() }
                         recipeRow(recipe, t: t, l: l)
                     }

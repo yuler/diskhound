@@ -29,6 +29,11 @@ struct DiskhoundCommands: Commands {
             }
             Button(l.t("Show Activity", "查看活动")) { show(.activity) }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
+            Button(l.t("Find Directory…", "查找目录…")) {
+                appState.requestSearch = true
+                appState.searchRequest += 1
+                show(.explorer)
+            }.keyboardShortcut("f")
             Divider()
             Button(l.t("Scan Now", "立即扫描")) {
                 Task { await appState.scanNow() }

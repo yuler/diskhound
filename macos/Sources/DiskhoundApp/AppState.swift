@@ -7,6 +7,7 @@ import UserNotifications
 import DiskhoundCore
 
 public enum TrajectoryRange: String, CaseIterable, Identifiable {
+    case hour = "1h"
     case day = "24h"
     case week = "7d"
     case month = "30d"
@@ -14,6 +15,7 @@ public enum TrajectoryRange: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
     public var hours: Double {
         switch self {
+        case .hour: return 1
         case .day: return 24
         case .week: return 24 * 7
         case .month: return 24 * 30
@@ -61,6 +63,9 @@ public enum InterfaceLanguage: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 @Observable
 final class AppState {
+    var cleanupQuery = ""
+    var requestSearch = false
+    var searchRequest = 0
     var selectedTab: MainTab = .home
     var editingRecipe: PlaybookEditorDraft?
     var snapshot: DiskSnapshot?
@@ -103,7 +108,7 @@ final class AppState {
         }
     }
 
-    private var service: WatchdogService?
+    private(set) var service: WatchdogService?
     private var monitorTask: Task<Void, Never>?
     private var lastRenderedDockGauge: DiskGaugeState?
     private static let builtInRecipeIDs: Set<String> = Set(CleanupRecipe.defaultRecipes.map(\.id))
