@@ -63,6 +63,7 @@ public enum InterfaceLanguage: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 @Observable
 final class AppState {
+    let updates = AppUpdates()
     var cleanupQuery = ""
     var requestSearch = false
     var searchRequest = 0
@@ -138,6 +139,7 @@ final class AppState {
             self.showInDock = true
         }
 
+        updates.state = self
         applyAppearance()
         applyDockVisibility()
         updateDockIcon(force: true)

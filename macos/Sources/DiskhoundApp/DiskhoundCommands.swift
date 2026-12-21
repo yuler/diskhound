@@ -14,6 +14,9 @@ struct DiskhoundCommands: Commands {
 
     var body: some Commands {
         let l = appState.l10n
+        CommandGroup(after: .appInfo) {
+            UpdateButton(appState: appState)
+        }
         CommandGroup(replacing: .newItem) {
             Button(l.t("New Playbook…", "新建清理方案…")) {
                 show(.cleanups)
