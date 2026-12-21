@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Disposable prototype. Compare starting from Overview, Menu Bar or Explorer via ?variant=A/B/C. -->
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Diskhound · 交互原型</title>
+  <link rel="stylesheet" href="style.css" />
+  <body>
+    <div id="desktop">
+      <strong>◆　 Diskhound</strong><span>模拟数据　·　不会修改磁盘</span
+      ><button id="tray" onclick="openTray()"></button>
+    </div>
+    <div id="window"></div>
+    <div id="pop"></div>
+    <dialog id="modal"></dialog>
+    <footer>
+      <button onclick="cycle(-1)">←</button><b id="variant"></b
+      ><button onclick="cycle(1)">→</button><i></i
+      ><select aria-label="磁盘场景" id="scenario" onchange="reset(this.value)">
+        <option value="1">空间骤降</option>
+        <option value="0">健康</option>
+        <option value="2">临界</option></select
+      ><button onclick="reset(level)">重置</button>
+    </footer>
+    <script src="app.js"></script>
+    <script src="actions.js"></script>
+  </body>
+</html>
