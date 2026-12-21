@@ -13,7 +13,9 @@ struct L10n: Sendable {
 
     func tab(_ tab: MainTab) -> String {
         switch tab {
-        case .home: return t("Home", "概览")
+        case .home: return t("Overview", "概览")
+        case .explorer: return t("Explorer", "目录")
+        case .activity: return t("Activity", "活动")
         case .cleanups: return t("Cleanups", "清理")
         }
     }

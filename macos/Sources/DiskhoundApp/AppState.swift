@@ -65,6 +65,7 @@ final class AppState {
     var editingRecipe: PlaybookEditorDraft?
     var snapshot: DiskSnapshot?
     var level: DiskAlertLevel = .ok
+    var rangeDeltas: [DirectoryDelta] = []
     var directoryDeltas: [DirectoryDelta] = []
     var historySamples: [DiskSnapshot] = []
     var recentAlerts: [AlertRecord] = []
@@ -299,7 +300,8 @@ final class AppState {
             self.recipes = service.configStore.loadRecipes()
             self.snapshot = result.snapshot
             self.level = result.level
-            self.directoryDeltas = result.directoryDeltas
+            let watched = Set(config.watchedDirectories.map(\.id))
+            self.directoryDeltas = result.directoryDeltas.filter { watched.contains($0.id) }
             self.lastError = nil
             updateDockIcon()
             reloadHistory()
@@ -328,6 +330,10 @@ final class AppState {
         guard let service else { return }
         let since = Date().addingTimeInterval(-selectedRange.hours * 3600.0)
         self.historySamples = (try? service.historyStore.fetchDiskSamples(since: since)) ?? []
+        let watched = Set(config.watchedDirectories.map(\.id))
+        rangeDeltas = selectedRange == .day ? directoryDeltas :
+            ((try? service.historyStore.fetchDirectoryDeltas(lookbackHours: selectedRange.hours)) ?? [])
+            .filter { watched.contains($0.id) }
         self.recentAlerts = (try? service.historyStore.fetchRecentAlerts(limit: 20)) ?? []
     }
 
