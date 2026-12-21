@@ -126,6 +126,7 @@ enum VercelButtonVariant {
 }
 
 struct VercelButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     var variant: VercelButtonVariant = .secondary
@@ -165,6 +166,8 @@ struct VercelButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous)
                     .strokeBorder(border, lineWidth: variant == .primary ? 0 : 1)
             )
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
             .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1.0) : 0.45)
             .contentShape(Rectangle())
     }
@@ -243,6 +246,8 @@ enum DiskVisualScale {
 }
 
 struct HeadroomRingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revealed = false
     @Environment(\.colorScheme) private var colorScheme
     let usedRatio: Double
     let valueText: String
@@ -258,12 +263,17 @@ struct HeadroomRingView: View {
             Circle()
                 .stroke(t.track, lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: clamped)
+                .trim(from: 0, to: revealed || reduceMotion ? clamped : 0)
                 .stroke(t.fill, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .smooth(duration: 0.65), value: revealed)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: clamped)
+                .onAppear { revealed = true }
 
             VStack(spacing: 2) {
                 Text(valueText)
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: valueText)
                     .font(.system(size: size >= 100 ? 18 : 14, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(t.fg)

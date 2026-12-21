@@ -392,14 +392,45 @@ final class AppState {
         }
     }
 
-    func runCleanup(_ recipe: CleanupRecipe) async -> CleanupRunResult {
+    private(set) var running: [String: CleanupControl] = [:]
+    private(set) var stopping: Set<String> = []
+    private(set) var results: [String: CleanupRunResult] = [:]
+    private(set) var stopped: Set<String> = []
+    private var refreshingAfterCleanup = false
+    private var needsCleanupRefresh = false
+
+    func stopCleanup(_ id: String) {
+        guard running[id]?.stop() == true else { return }
+        stopping.insert(id)
+    }
+
+    func runCleanup(_ recipe: CleanupRecipe) {
+        let id = recipe.id
+        guard running[id] == nil else { return }
+        let control = CleanupControl()
+        running[id] = control
+        results[id] = nil
+        stopped.remove(id)
         let volumePath = config.volumePath
-        let result = await Task.detached(priority: .userInitiated) {
-            CleanupExecutor.run(recipe: recipe, volumePath: volumePath)
-        }.value
-        await scanNow(forceDirectories: true)
-        await refreshRecipeEstimates()
-        return result
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                CleanupExecutor.run(recipe: recipe, volumePath: volumePath, control: control)
+            }.value
+            running[id] = nil
+            if stopping.remove(id) != nil { stopped.insert(id) }
+            results[id] = result
+
+            // Coalesce completions while a full directory scan is underway.
+            needsCleanupRefresh = true
+            guard !refreshingAfterCleanup else { return }
+            refreshingAfterCleanup = true
+            while needsCleanupRefresh {
+                needsCleanupRefresh = false
+                await scanNow(forceDirectories: true)
+                await refreshRecipeEstimates()
+            }
+            refreshingAfterCleanup = false
+        }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

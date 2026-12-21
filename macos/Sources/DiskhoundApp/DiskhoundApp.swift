@@ -61,7 +61,7 @@ struct DiskhoundApp: App {
 
         Window("Diskhound", id: "dashboard") {
             DashboardView(appState: appState)
-                .frame(minWidth: 820, minHeight: 520)
+                .frame(minWidth: 720, minHeight: 520)
                 .onAppear {
                     appDelegate.onReopen = { openDashboard() }
                     appState.applyAppearance()
@@ -69,7 +69,7 @@ struct DiskhoundApp: App {
                 }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 860, height: 552)
+        .defaultSize(width: 760, height: 540)
     }
 
     private func openDashboard() {
@@ -268,6 +268,7 @@ struct MenuBarPopoverView: View {
 // MARK: - Main Window Shell (Hidden Titlebar + 48px Vercel Chrome)
 
 struct DashboardView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var appState: AppState
     @State private var selectedTab: MainTab = .home
@@ -334,6 +335,7 @@ struct DashboardView: View {
                     SettingsView(appState: appState)
                 }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: selectedTab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(t.win)
         }

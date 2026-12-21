@@ -48,41 +48,45 @@ public enum DirectoryScanner {
                     exists: false
                 )
             }
-            let bytes = measureDirectoryBytes(atPath: expanded)
+            let bytes = measuredBytes(atPath: expanded)
             return DirectorySample(
                 timestamp: timestamp,
                 label: entry.label,
                 path: entry.path,
-                sizeBytes: bytes,
-                exists: true
+                sizeBytes: bytes ?? 0,
+                exists: bytes != nil
             )
         }
     }
 
     public static func measureDirectoryBytes(atPath path: String) -> Int64 {
+        measuredBytes(atPath: path) ?? 0
+    }
+
+    private static func measuredBytes(atPath path: String) -> Int64? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/du")
         process.arguments = ["-sk", path]
 
         let stdout = Pipe()
-        let stderr = Pipe()
         process.standardOutput = stdout
-        process.standardError = stderr
+        process.standardError = FileHandle.nullDevice
 
         do {
             try process.run()
             let data = stdout.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            guard let output = String(data: data, encoding: .utf8) else { return 0 }
+            if path.hasSuffix("/.Trash"), process.terminationStatus != 0 { return nil }
+            guard let output = String(data: data, encoding: .utf8) else { return nil }
             let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
             if let firstToken = trimmed.split(whereSeparator: { $0 == "\t" || $0 == " " }).first,
                let kb = Int64(firstToken) {
                 return kb * 1024
             }
         } catch {
-            return 0
+            return nil
         }
-        return 0
+        return nil
     }
 
     /// Sums the current disk usage across multiple paths (for estimating cleanup recipe savings).

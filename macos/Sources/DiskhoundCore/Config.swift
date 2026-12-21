@@ -69,6 +69,7 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
         WatchedDirectory(label: "GitHub Runner (_work)", path: "~/actions-runner/_work"),
         WatchedDirectory(label: "Downloads", path: "~/Downloads"),
         WatchedDirectory(label: "Logs", path: "~/Library/Logs"),
+        WatchedDirectory(label: "Trash", path: "~/.Trash"),
     ]
 }
 
@@ -269,6 +270,11 @@ public final class ConfigStore: Sendable {
                 return WatchedDirectory(label: label, path: path)
             }
         }
+        // Upgrade unmodified legacy defaults. Respect custom lists and explicit removals.
+        if doc.tables["general"]?["watched_defaults_version"] == nil,
+           cfg.watchedDirectories.elementsEqual(DiskhoundConfig.defaultWatchedDirectories.dropLast()) {
+            cfg.watchedDirectories = DiskhoundConfig.defaultWatchedDirectories
+        }
         return cfg
     }
 
@@ -279,6 +285,7 @@ public final class ConfigStore: Sendable {
             "# Editable by hand or via Diskhound.app (changes stay in sync).",
             "",
             "[general]",
+            "watched_defaults_version = 2",
             "volume_path = \(TOMLCodec.quote(cfg.volumePath))",
             "retention_days = \(cfg.retentionDays)",
             "",

@@ -1,4 +1,39 @@
 import Foundation
+import os
+
+/// One handle per launch. Serialize Stop with launch so a quick click cannot be lost.
+public final class CleanupControl: Sendable {
+    private enum State {
+        case ready, running(Process), stopped
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State.ready)
+
+    public init() {}
+
+    @discardableResult
+    public func stop() -> Bool {
+        state.withLock { current in
+            switch current {
+            case .ready: break
+            case .running(let child):
+                guard child.isRunning else { return false }
+                child.terminate()
+            case .stopped: return false
+            }
+            current = .stopped
+            return true
+        }
+    }
+
+    fileprivate func launch(_ child: Process) throws {
+        try state.withLock { current in
+            guard case .ready = current else { throw CancellationError() }
+            try child.run()
+            current = .running(child)
+        }
+    }
+}
 
 public struct CleanupRunResult: Sendable {
     public let recipe: CleanupRecipe
@@ -56,7 +91,7 @@ public enum CleanupExecutor {
     }
 
     /// Runs a cleanup recipe command explicitly via `/bin/sh -c` and measures disk headroom before & after.
-    public static func run(recipe: CleanupRecipe, volumePath: String = "/") -> CleanupRunResult {
+    public static func run(recipe: CleanupRecipe, volumePath: String = "/", control: CleanupControl = CleanupControl()) -> CleanupRunResult {
         let start = Date()
         let before = (try? DiskMetrics.sample(volumePath: volumePath).hardAvailableBytes) ?? 0
 
@@ -86,9 +121,17 @@ public enum CleanupExecutor {
         var errStr = ""
 
         do {
-            try process.run()
+            try control.launch(process)
+            // Drain both pipes concurrently even if the command fills stderr first.
+            let errors = OSAllocatedUnfairLock(initialState: Data())
+            let reader = DispatchWorkItem {
+                let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                errors.withLock { $0 = data }
+            }
+            DispatchQueue.global(qos: .utility).async(execute: reader)
             let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            reader.wait()
+            let errData = errors.withLock { $0 }
             process.waitUntilExit()
             exitCode = process.terminationStatus
             outStr = String(data: outData, encoding: .utf8) ?? ""

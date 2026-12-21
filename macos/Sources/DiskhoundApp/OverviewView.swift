@@ -2,9 +2,11 @@ import SwiftUI
 import Charts
 import DiskhoundCore
 
-/// Row 02: Home Dashboard — 1:1 2-column Bento layout (272pt left summary, right trajectory + top 3 directories).
 struct OverviewView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredSample: DiskSnapshot?
+    @State private var live = false
     @Bindable var appState: AppState
 
     var body: some View {
@@ -12,18 +14,27 @@ struct OverviewView: View {
 
         HStack(alignment: .top, spacing: 14) {
             leftSummaryCard(t)
-                .frame(width: 272)
+                .frame(width: 236)
 
             VStack(spacing: 14) {
                 trajectoryCard(t)
                 watchedDirsCard(t)
+                    .frame(height: 190)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 18)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(t.win)
+        .task(id: appState.historySamples.last?.timestamp) {
+            guard let last = appState.historySamples.last else { live = false; return }
+            let remaining = Double(appState.config.sampleIntervalSeconds) * 2 + last.timestamp.timeIntervalSinceNow
+            live = remaining > 0
+            guard live else { return }
+            try? await Task.sleep(for: .seconds(remaining))
+            if !Task.isCancelled { live = false }
+        }
     }
 
     private func leftSummaryCard(_ t: ThemeTokens) -> some View {
@@ -150,6 +161,15 @@ struct OverviewView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(t.fg)
                     Spacer()
+                    if let sample = hoveredSample {
+                        Text(sample.timestamp.formatted(.dateTime.month().day().hour().minute()) + " · " + appState.formatCompact(sample.hardAvailableBytes))
+                            .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    } else if live {
+                        Label(l.t("Live", "实时"), systemImage: "circle.fill")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.green)
+                    }
                     VercelSegmentedControl(
                         items: TrajectoryRange.allCases,
                         selection: $appState.selectedRange,
@@ -157,6 +177,7 @@ struct OverviewView: View {
                         compact: true
                     )
                     .onChange(of: appState.selectedRange) { _, _ in
+                        hoveredSample = nil
                         appState.reloadHistory()
                     }
                 }
@@ -174,7 +195,7 @@ struct OverviewView: View {
                             .foregroundStyle(t.dim)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 158)
+                    .frame(minHeight: 142, maxHeight: .infinity)
                 } else {
                     Chart {
                         ForEach(appState.historySamples, id: \.timestamp) { sample in
@@ -192,6 +213,18 @@ struct OverviewView: View {
                             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                         }
 
+                        if let sample = hoveredSample ?? appState.historySamples.last {
+                            if hoveredSample != nil {
+                                RuleMark(x: .value("Time", sample.timestamp))
+                                    .foregroundStyle(t.dim)
+                                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            }
+                            PointMark(x: .value("Time", sample.timestamp), y: .value("Available GB", sample.hardAvailableGB))
+                                .symbol {
+                                    SampleMarker(color: t.chartStroke, live: live && hoveredSample == nil)
+                                }
+                        }
+
                         RuleMark(y: .value("Warning", appState.config.warningGB))
                             .foregroundStyle(t.warn)
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
@@ -205,6 +238,20 @@ struct OverviewView: View {
                             .foregroundStyle(t.crit)
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                     }
+                    .chartOverlay { proxy in
+                        GeometryReader { geometry in
+                            Rectangle().fill(.clear).contentShape(Rectangle())
+                                .onContinuousHover { phase in
+                                    guard case .active(let point) = phase,
+                                          let anchor = proxy.plotFrame,
+                                          geometry[anchor].contains(point),
+                                          let date: Date = proxy.value(atX: point.x - geometry[anchor].minX)
+                                    else { hoveredSample = nil; return }
+                                    hoveredSample = nearestSample(to: date)
+                                }
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: appState.historySamples.last?.timestamp)
                     .chartYAxis {
                         AxisMarks(position: .leading) { value in
                             AxisGridLine(stroke: StrokeStyle(lineWidth: 0.7))
@@ -225,9 +272,23 @@ struct OverviewView: View {
                                 .foregroundStyle(t.dim)
                         }
                     }
-                    .frame(height: 158)
+                    .frame(minHeight: 142, maxHeight: .infinity)
                 }
             }
+        }
+    }
+
+    // HistoryStore returns samples in ascending timestamp order.
+    private func nearestSample(to date: Date) -> DiskSnapshot? {
+        let samples = appState.historySamples
+        var low = 0
+        var high = samples.count
+        while low < high {
+            let mid = (low + high) / 2
+            if samples[mid].timestamp < date { low = mid + 1 } else { high = mid }
+        }
+        return samples[max(0, low - 1)..<min(samples.count, low + 1)].min {
+            abs($0.timestamp.timeIntervalSince(date)) < abs($1.timestamp.timeIntervalSince(date))
         }
     }
 
@@ -240,12 +301,15 @@ struct OverviewView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(t.fg)
                     Spacer()
-                    Text(l.t("Top 3 · 24h growth", "前 3 项 · 24 小时增长"))
+                    Text(l.t("24h growth", "24 小时增长"))
                         .font(.system(size: 11))
                         .foregroundStyle(t.dim)
                 }
 
-                let topDirs = Array(appState.directoryDeltas.filter(\.exists).prefix(3))
+                let watched = Set(appState.config.watchedDirectories.map(\.id))
+                let dirs = appState.directoryDeltas.filter { watched.contains($0.id) }
+                let trash = dirs.first { $0.path == "~/.Trash" }
+                let topDirs = Array(dirs.filter { $0.exists && $0.id != trash?.id }.prefix(3)) + [trash].compactMap { $0 }
                 if topDirs.isEmpty {
                     Text(l.t("Click Scan to inspect configured directories.", "点击「扫描」检查已配置的监控目录。"))
                         .font(.system(size: 12))
@@ -255,25 +319,30 @@ struct OverviewView: View {
                     VStack(spacing: 0) {
                         ForEach(Array(topDirs.enumerated()), id: \.element.id) { idx, dir in
                             HStack(spacing: 9) {
-                                Image(systemName: iconName(for: dir.label))
+                                Image(systemName: dir.path == "~/.Trash" ? "trash" : iconName(for: dir.label))
                                     .font(.system(size: 12))
                                     .foregroundStyle(t.dim)
                                     .frame(width: 14)
-                                Text(dir.label)
+                                Text(dir.label == "Trash" ? l.t("Trash", "废纸篓") : dir.label)
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(t.fg)
                                     .lineLimit(1)
                                 Spacer()
-                                Text(appState.formatHuman(dir.currentBytes))
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(t.fg)
-                                DeltaTagView(
-                                    text: appState.formatSignedDelta(dir.delta24hBytes),
-                                    isGrowing: dir.delta24hBytes > 0
-                                )
+                                if !dir.exists {
+                                    Text(l.t("Unavailable", "无法访问")).font(.caption).foregroundStyle(t.dim)
+                                        .help(l.t("Check Full Disk Access in System Settings", "请检查系统设置中的完全磁盘访问权限"))
+                                } else {
+                                    Text(appState.formatHuman(dir.currentBytes))
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .monospacedDigit()
+                                        .foregroundStyle(t.fg)
+                                    DeltaTagView(
+                                        text: appState.formatSignedDelta(dir.delta24hBytes),
+                                        isGrowing: dir.delta24hBytes > 0
+                                    )
+                                }
                             }
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 6)
                             if idx < topDirs.count - 1 {
                                 HairlineDivider()
                             }
@@ -291,5 +360,29 @@ struct OverviewView: View {
         if lower.contains("runner") || lower.contains("docker") { return "cpu" }
         if lower.contains("cache") || lower.contains("store") { return "square.stack.3d.up" }
         return "folder"
+    }
+}
+
+private struct SampleMarker: View {
+    let color: Color
+    let live: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    var body: some View {
+        Circle().fill(color).frame(width: 6, height: 6)
+            .background {
+                if live && !reduceMotion {
+                    Circle().fill(color)
+                        .opacity(pulse ? 0 : 0.32)
+                        .scaleEffect(pulse ? 3 : 1)
+                        .onAppear {
+                            pulse = false
+                            withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) {
+                                pulse = true
+                            }
+                        }
+                }
+            }
     }
 }
