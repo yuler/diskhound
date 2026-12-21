@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import DiskhoundCore
 
-/// Vercel Monochrome Hairline design tokens extracted 1:1 from prototypes/v1-liquid-glass/screens.css.
+/// Vercel Monochrome Hairline design tokens extracted 1:1 from prototypes/01-liquid-glass/screens.css.
 /// Designed so additional palettes (Linear, Apple, Notion, Cursor, Grok) can be added later cleanly.
 struct ThemeTokens {
     let win: Color
