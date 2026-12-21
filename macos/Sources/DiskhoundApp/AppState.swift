@@ -191,12 +191,6 @@ final class AppState {
         service?.configStore.paths.configDirectory ?? DiskhoundPaths.default.configDirectory
     }
 
-    var totalReclaimableEstimateBytes: Int64 {
-        recipeEstimates.reduce(0) { acc, pair in
-            Self.partialPruneRecipeIDs.contains(pair.key) ? acc : acc + pair.value
-        }
-    }
-
     func isPartialPruneRecipe(_ recipe: CleanupRecipe) -> Bool {
         Self.partialPruneRecipeIDs.contains(recipe.id)
     }
@@ -342,17 +336,9 @@ final class AppState {
         self.recentAlerts = (try? service.historyStore.fetchRecentAlerts(limit: 20)) ?? []
     }
 
-    func refreshRecipeEstimates() async {
-        let currentRecipes = self.recipes
-        let estimates = await Task.detached(priority: .utility) {
-            var map: [String: Int64] = [:]
-            for r in currentRecipes where !r.targetPaths.isEmpty {
-                map[r.id] = DirectoryScanner.estimatePathsBytes(r.targetPaths)
-            }
-            return map
-        }.value
-        self.recipeEstimates = estimates
-    }
+    var rootSizes: [String: Int64] = [:]
+    var cleanupQueue: [CleanupRecipe] = []
+    var lastRun: CleanupRunResult?
 
     func saveConfig(_ newConfig: DiskhoundConfig) {
         guard let service else { return }
@@ -434,13 +420,14 @@ final class AppState {
     private var needsCleanupRefresh = false
 
     func stopCleanup(_ id: String) {
+        cleanupQueue.removeAll()
         guard running[id]?.stop() == true else { return }
         stopping.insert(id)
     }
 
     func runCleanup(_ recipe: CleanupRecipe) {
         let id = recipe.id
-        guard running[id] == nil else { return }
+        guard running.isEmpty else { return }
         let control = CleanupControl()
         running[id] = control
         results[id] = nil
@@ -453,6 +440,13 @@ final class AppState {
             running[id] = nil
             if stopping.remove(id) != nil { stopped.insert(id) }
             results[id] = result
+            lastRun = result
+            if result.exitCode != 0 || stopped.contains(id) { cleanupQueue.removeAll() }
+            if !cleanupQueue.isEmpty {
+                let next = cleanupQueue.removeFirst()
+                if recipes.contains(next) { runCleanup(next) }
+                else { cleanupQueue.removeAll() }
+            }
 
             // Coalesce completions while a full directory scan is underway.
             needsCleanupRefresh = true

@@ -7,6 +7,9 @@ struct CleanupsView: View {
     @Bindable var appState: AppState
 
     @State private var pendingRecipe: CleanupRecipe?
+    @State private var chosen = Set<String>()
+    @State private var review: [CleanupRecipe] = []
+    @State private var filter = 0
     @State private var expanded: Set<String> = []
     @State private var hovered: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,17 +47,11 @@ struct CleanupsView: View {
                     }
                     .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
 
-                    Button {
-                        let url = appState.configDirectoryURL.appendingPathComponent("recipes.toml")
-                        NSWorkspace.shared.open(url)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "folder")
-                                .font(.system(size: 10.5))
-                            Text(l.t("Open TOML", "打开 TOML"))
+                    Menu {
+                        Button(l.t("Open TOML", "打开 TOML")) {
+                            NSWorkspace.shared.open(appState.configDirectoryURL.appendingPathComponent("recipes.toml"))
                         }
-                    }
-                    .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
+                    } label: { Image(systemName: "ellipsis.circle") }.frame(width: 46)
 
                     Button {
                         appState.editingRecipe = PlaybookEditorDraft.newDraft()
@@ -69,11 +66,22 @@ struct CleanupsView: View {
                 }
             }
 
-            TextField(l.t("Find playbook", "搜索清理方案"), text: $appState.cleanupQuery)
-                .textFieldStyle(.roundedBorder)
+            HStack {
+                Picker("", selection: $filter) {
+                    ForEach(Array(filters.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
+                }.labelsHidden().frame(width: 140)
+                TextField(l.t("Find playbook", "搜索清理方案"), text: $appState.cleanupQuery)
+                    .textFieldStyle(.roundedBorder)
+                if let id = appState.running.keys.first {
+                    Button(l.t("Stop queue", "停止队列")) { appState.stopCleanup(id) }
+                }
+            }
+            if let result = appState.lastRun, appState.running.isEmpty {
+                CleanupSummary(appState: appState, result: result)
+            }
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(appState.recipes.filter { appState.cleanupQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(appState.cleanupQuery) }) { recipe in
+                    ForEach(filtered) { recipe in
                         if recipe.id != appState.recipes.first?.id { HairlineDivider() }
                         recipeRow(recipe, t: t, l: l)
                     }
@@ -83,22 +91,23 @@ struct CleanupsView: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(t.line))
             }
 
-            // Footer summary bar
             HStack {
-                HStack(spacing: 4) {
-                    Text(l.t("Total reclaimable estimate:", "预计可释放总计："))
-                        .foregroundStyle(t.dim)
-                    Text(appState.formatHuman(appState.totalReclaimableEstimateBytes))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(t.fg)
-                }
+                let batch = appState.recipes.filter { chosen.contains($0.id) }
+                Text(l.t("Selected", "已选") + " · \(batch.count)")
                 Spacer()
-                Text(l.t("Click edit on any playbook to customize command or target paths", "点击任意方案的编辑按钮可自定义命令或目标路径"))
-                    .foregroundStyle(t.dim)
+                Text(l.t("Estimated", "预计释放") + " " + appState.estimate(batch))
+                Button(l.t("Review…", "检查并运行…")) { review = batch }
+                    .disabled(batch.isEmpty || !appState.running.isEmpty)
+                    .buttonStyle(.borderedProminent)
             }
-            .font(.system(size: 11))
-            .padding(.horizontal, 2)
+            .sheet(isPresented: Binding(get: { !review.isEmpty }, set: { if !$0 { review = [] } })) {
+                BatchReview(appState: appState, recipes: review) {
+                    let approved = review
+                    review = []
+                    chosen.removeAll()
+                    appState.startBatch(approved)
+                }
+            }
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 18)
@@ -148,6 +157,9 @@ struct CleanupsView: View {
         let result = appState.results[id].flatMap { $0.recipe == recipe ? $0 : nil }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
+                Toggle("", isOn: Binding(get: { chosen.contains(id) }, set: { enabled in
+                    if enabled { chosen.insert(id) } else { chosen.remove(id) }
+                })).labelsHidden().accessibilityLabel(recipe.name).disabled(!appState.running.isEmpty)
                 Button {
                     if open { expanded.remove(id) } else { expanded.insert(id) }
                 } label: {
@@ -210,7 +222,7 @@ struct CleanupsView: View {
                           systemImage: active ? "stop.fill" : "play.fill").frame(width: 48)
                 }
                 .buttonStyle(VercelButtonStyle(variant: active ? .destructive : .primary))
-                .disabled(appState.stopping.contains(id))
+                .disabled(appState.stopping.contains(id) || (!active && !appState.running.isEmpty))
             }
 
             if open {
@@ -281,5 +293,27 @@ private struct RiskBadge: View {
             .padding(.horizontal, 6)
             .frame(height: 18)
             .background(bg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+}
+
+extension CleanupsView {
+    private var filters: [String] {
+        appState.l10n.isChinese ? ["全部", "推荐", "安全", "谨慎", "自定义", "最近执行", "维护"] :
+            ["All", "Recommended", "Safe", "Caution", "Custom", "Recent", "Maintenance"]
+    }
+
+    private var filtered: [CleanupRecipe] {
+        appState.recipes.filter { r in
+            guard appState.cleanupQuery.isEmpty || r.name.localizedCaseInsensitiveContains(appState.cleanupQuery) else { return false }
+            switch filter {
+            case 1: return r.risk == .safe && CleanupRecipe.defaultRecipes.contains(r) && (appState.recipeEstimates[r.id] ?? 0) > 0
+            case 2: return r.risk == .safe
+            case 3: return r.risk != .safe
+            case 4: return appState.isCustomRecipe(r)
+            case 5: return appState.results[r.id] != nil
+            case 6: return r.targetPaths.isEmpty
+            default: return true
+            }
+        }
     }
 }
