@@ -14,21 +14,6 @@ extension AppState {
     }
 }
 
-struct ExplorerView: View {
-    @Bindable var appState: AppState
-    var body: some View {
-        List(appState.rangeDeltas) { d in
-            HStack {
-                Label(d.label, systemImage: "folder")
-                Text(d.path).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Text(d.exists ? appState.formatHuman(d.currentBytes) : appState.l10n.scanStatus(d.status))
-                if d.hasBaseline { Text(appState.formatSignedDelta(d.delta24hBytes)) }
-            }
-        }
-    }
-}
-
 struct ActivityView: View {
     @Bindable var appState: AppState
     var body: some View {

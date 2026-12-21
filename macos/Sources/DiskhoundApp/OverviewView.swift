@@ -6,6 +6,8 @@ struct OverviewView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredSample: DiskSnapshot?
+    @State private var interval: ClosedRange<Date>?
+    @State private var selectedDeltas: [DirectoryDelta]?
     @State private var live = false
     @Bindable var appState: AppState
 
@@ -177,6 +179,7 @@ struct OverviewView: View {
                         compact: true
                     )
                     .onChange(of: appState.selectedRange) { _, _ in
+                        interval = nil
                         hoveredSample = nil
                         appState.reloadHistory()
                     }
@@ -238,9 +241,30 @@ struct OverviewView: View {
                             .foregroundStyle(t.crit)
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                     }
+                    .task(id: interval) {
+                        guard let interval, let store = appState.service?.historyStore else {
+                            selectedDeltas = nil
+                            return
+                        }
+                        try? await Task.sleep(for: .milliseconds(110))
+                        guard !Task.isCancelled else { return }
+                        let values = await Task.detached(priority: .userInitiated) {
+                            try? store.fetchDirectoryDeltas(
+                                lookbackHours: interval.upperBound.timeIntervalSince(interval.lowerBound) / 3600,
+                                until: interval.upperBound)
+                        }.value
+                        if !Task.isCancelled { selectedDeltas = values }
+                    }
                     .chartOverlay { proxy in
                         GeometryReader { geometry in
                             Rectangle().fill(.clear).contentShape(Rectangle())
+                                .gesture(DragGesture(minimumDistance: 4).onChanged { drag in
+                                    guard let anchor = proxy.plotFrame else { return }
+                                    let frame = geometry[anchor]
+                                    guard let start: Date = proxy.value(atX: drag.startLocation.x - frame.minX),
+                                          let end: Date = proxy.value(atX: drag.location.x - frame.minX) else { return }
+                                    interval = min(start, end)...max(start, end)
+                                })
                                 .onContinuousHover { phase in
                                     guard case .active(let point) = phase,
                                           let anchor = proxy.plotFrame,
@@ -301,13 +325,19 @@ struct OverviewView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(t.fg)
                     Spacer()
+                    if let interval {
+                        Button(interval.lowerBound.formatted(date: .numeric, time: .shortened) + " – " +
+                               interval.upperBound.formatted(date: .numeric, time: .shortened) + " ×") {
+                            self.interval = nil
+                        }.font(.caption).buttonStyle(.plain)
+                    }
                     Button(appState.selectedRange.rawValue + "  ›") { appState.selectedTab = .explorer }.buttonStyle(.plain)
                         .font(.system(size: 11))
                         .foregroundStyle(t.dim)
                 }
 
                 let watched = Set(appState.config.watchedDirectories.map(\.id))
-                let dirs = appState.rangeDeltas.filter { watched.contains($0.id) }
+                let dirs = (selectedDeltas ?? appState.rangeDeltas).filter { watched.contains($0.id) }
                 let trash = dirs.first { $0.path == "~/.Trash" }
                 let topDirs = Array(dirs.filter { $0.exists && $0.id != trash?.id }.prefix(3)) + [trash].compactMap { $0 }
                 if topDirs.isEmpty {
@@ -360,29 +390,5 @@ struct OverviewView: View {
         if lower.contains("runner") || lower.contains("docker") { return "cpu" }
         if lower.contains("cache") || lower.contains("store") { return "square.stack.3d.up" }
         return "folder"
-    }
-}
-
-private struct SampleMarker: View {
-    let color: Color
-    let live: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
-
-    var body: some View {
-        Circle().fill(color).frame(width: 6, height: 6)
-            .background {
-                if live && !reduceMotion {
-                    Circle().fill(color)
-                        .opacity(pulse ? 0 : 0.32)
-                        .scaleEffect(pulse ? 3 : 1)
-                        .onAppear {
-                            pulse = false
-                            withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) {
-                                pulse = true
-                            }
-                        }
-                }
-            }
     }
 }
