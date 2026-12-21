@@ -63,3 +63,4 @@ elif [[ "${3:-}" == release ]]; then
   plutil -insert SURequireSignedFeed -bool YES "$plist"
 fi
 plutil -lint "$plist"
+touch "$APP_BUNDLE"
