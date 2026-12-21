@@ -301,13 +301,13 @@ struct OverviewView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(t.fg)
                     Spacer()
-                    Text(l.t("24h growth", "24 小时增长"))
+                    Button(appState.selectedRange.rawValue + "  ›") { appState.selectedTab = .explorer }.buttonStyle(.plain)
                         .font(.system(size: 11))
                         .foregroundStyle(t.dim)
                 }
 
                 let watched = Set(appState.config.watchedDirectories.map(\.id))
-                let dirs = appState.directoryDeltas.filter { watched.contains($0.id) }
+                let dirs = appState.rangeDeltas.filter { watched.contains($0.id) }
                 let trash = dirs.first { $0.path == "~/.Trash" }
                 let topDirs = Array(dirs.filter { $0.exists && $0.id != trash?.id }.prefix(3)) + [trash].compactMap { $0 }
                 if topDirs.isEmpty {

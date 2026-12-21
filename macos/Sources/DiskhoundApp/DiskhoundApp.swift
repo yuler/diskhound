@@ -4,7 +4,18 @@ import DiskhoundCore
 
 enum MainTab: String, CaseIterable, Identifiable {
     case home = "Home"
+    case explorer = "Explorer"
     case cleanups = "Cleanups"
+    case activity = "Activity"
+
+    var symbol: String {
+        switch self {
+        case .home: "square.grid.2x2"
+        case .explorer: "folder"
+        case .cleanups: "sparkles"
+        case .activity: "waveform.path.ecg"
+        }
+    }
 
     var id: String { rawValue }
 }
@@ -60,14 +71,13 @@ struct DiskhoundApp: App {
 
         Window("Diskhound", id: "dashboard") {
             DashboardView(appState: appState)
-                .frame(minWidth: 720, minHeight: 520)
+                .frame(minWidth: 830, minHeight: 540)
                 .onAppear {
                     appDelegate.onReopen = { openDashboard() }
                     appState.applyAppearance()
                     appState.updateDockIcon(force: true)
                 }
         }
-        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 900, height: 610)
         .commands { DiskhoundCommands(appState: appState) }
 
@@ -172,6 +182,17 @@ struct MenuBarPopoverView: View {
                 }
             }
 
+            Button {
+                appState.selectedTab = appState.level == .critical ? .cleanups : .explorer
+                onOpenDashboard()
+            } label: {
+                HStack {
+                    Text(appState.smartSummary).font(.callout).multilineTextAlignment(.leading)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+
             // 24h Growth Top 3
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -242,6 +263,7 @@ struct MenuBarPopoverView: View {
 
                 HStack(spacing: 6) {
                     Button {
+                        appState.selectedTab = .home
                         onOpenDashboard()
                     } label: {
                         HStack(spacing: 4) {
@@ -277,95 +299,42 @@ struct MenuBarPopoverView: View {
     }
 }
 
-// MARK: - Main Window Shell (Hidden Titlebar + 48px Vercel Chrome)
-
 struct DashboardView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @Bindable var appState: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let t = ThemeTokens.vercel(for: colorScheme)
         let l = appState.l10n
-
-        VStack(spacing: 0) {
-            // Custom 48px Window Chrome
-            ZStack {
-                // Center segmented tabs
-                VercelSegmentedControl(
-                    items: MainTab.allCases,
-                    selection: $appState.selectedTab,
-                    title: { l.tab($0) },
-                    compact: false
-                )
-
-                HStack(spacing: 0) {
-                    // Leave space for native macOS traffic lights on the left
-                    HStack(spacing: 7) {
-                        AppLogoView(size: 20, gauge: appState.gaugeState)
-                        Text("Diskhound")
-                            .font(.system(size: 13, weight: .semibold))
-                            .tracking(-0.15)
-                            .foregroundStyle(t.fg)
-                    }
-                    .padding(.leading, 76)
-
-                    Spacer()
-
-                    Button {
-                        Task { await appState.scanNow(forceDirectories: true) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if appState.isScanning {
-                                ProgressView().controlSize(.mini)
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 11, weight: .medium))
-                            }
-                            Text(l.t("Scan", "扫描"))
-                        }
-                    }
-                    .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
-                    .disabled(appState.isScanning)
-                    .padding(.trailing, 18)
-                }
+        NavigationSplitView {
+            List(MainTab.allCases, selection: $appState.selectedTab) { tab in
+                Label(l.tab(tab), systemImage: tab.symbol).tag(tab)
             }
-            .frame(height: 48)
-            .background(t.win)
-
-            HairlineDivider()
-
-            // Active Tab Content
+            .navigationSplitViewColumnWidth(min: 140, ideal: 164, max: 210)
+            .safeAreaInset(edge: .bottom) {
+                SettingsLink { Label(l.t("Settings…", "设置…"), systemImage: "gearshape") }
+                    .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+        } detail: {
             Group {
                 switch appState.selectedTab {
-                case .home:
-                    OverviewView(appState: appState)
-                case .cleanups:
-                    CleanupsView(appState: appState)
+                case .home: OverviewView(appState: appState)
+                case .explorer: ExplorerView(appState: appState)
+                case .cleanups: CleanupsView(appState: appState)
+                case .activity: ActivityView(appState: appState)
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: appState.selectedTab)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(t.win)
-        }
-        .background(t.win)
-        .background(WindowChromeAccessor())
-        .ignoresSafeArea(.container, edges: .top)
-    }
-}
-
-private struct WindowChromeAccessor: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            if let window = view.window {
-                window.titlebarAppearsTransparent = true
-                window.titleVisibility = .hidden
-                window.isMovableByWindowBackground = true
+            .frame(minWidth: 680, maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle(l.tab(appState.selectedTab))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: appState.selectedTab)
+            .toolbar {
+                if let date = appState.snapshot?.timestamp {
+                    Text(date, style: .time).font(.caption).foregroundStyle(.secondary)
+                }
+                Button { Task { await appState.scanNow() } } label: {
+                    Label(l.t("Scan", "扫描"), systemImage: "arrow.clockwise")
+                }.disabled(appState.isScanning)
+                if appState.isScanning { ProgressView().controlSize(.small) }
             }
         }
-        return view
     }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }

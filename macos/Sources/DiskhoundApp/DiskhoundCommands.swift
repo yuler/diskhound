@@ -27,6 +27,8 @@ struct DiskhoundCommands: Commands {
                 Button(l.tab(tab)) { show(tab) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
             }
+            Button(l.t("Show Activity", "查看活动")) { show(.activity) }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
             Divider()
             Button(l.t("Scan Now", "立即扫描")) {
                 Task { await appState.scanNow() }
