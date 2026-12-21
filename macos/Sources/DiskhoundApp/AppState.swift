@@ -73,6 +73,7 @@ final class AppState {
     var rangeDeltas: [DirectoryDelta] = []
     var directoryDeltas: [DirectoryDelta] = []
     var historySamples: [DiskSnapshot] = []
+    var forecast: CapacityForecast?
     var recentAlerts: [AlertRecord] = []
     var recipes: [CleanupRecipe] = []
     var recipeEstimates: [String: Int64] = [:]
@@ -333,7 +334,14 @@ final class AppState {
         rangeDeltas = selectedRange == .day ? directoryDeltas :
             ((try? service.historyStore.fetchDirectoryDeltas(lookbackHours: selectedRange.hours)) ?? [])
             .filter { watched.contains($0.id) }
-        self.recentAlerts = (try? service.historyStore.fetchRecentAlerts(limit: 20)) ?? []
+        self.recentAlerts = (try? service.historyStore.fetchRecentAlerts(limit: 1000)) ?? []
+        let day = Date().addingTimeInterval(-24.5 * 3600)
+        if recentAlerts.contains(where: { $0.timestamp >= day && $0.level.hasPrefix("cleanup.") }) {
+            forecast = nil
+        } else {
+            let samples = (try? service.historyStore.fetchDiskSamples(since: day)) ?? []
+            forecast = CapacityForecast.estimate(samples, criticalGB: config.criticalGB)
+        }
     }
 
     var rootSizes: [String: Int64] = [:]
@@ -441,6 +449,8 @@ final class AppState {
             if stopping.remove(id) != nil { stopped.insert(id) }
             results[id] = result
             lastRun = result
+            try? service?.historyStore.recordCleanup(result, stopped: stopped.contains(id))
+            reloadHistory()
             if result.exitCode != 0 || stopped.contains(id) { cleanupQueue.removeAll() }
             if !cleanupQueue.isEmpty {
                 let next = cleanupQueue.removeFirst()
