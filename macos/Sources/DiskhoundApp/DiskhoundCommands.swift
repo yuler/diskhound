@@ -36,7 +36,7 @@ struct DiskhoundCommands: Commands {
             }.keyboardShortcut("f")
             Divider()
             Button(l.t("Scan Now", "立即扫描")) {
-                Task { await appState.scanNow() }
+                Task { await appState.manualScan() }
             }
             .keyboardShortcut("r")
             .disabled(appState.isScanning)

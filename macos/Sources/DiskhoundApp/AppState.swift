@@ -80,6 +80,13 @@ final class AppState {
     var config: DiskhoundConfig = DiskhoundConfig()
     var selectedRange: TrajectoryRange = .day
     var isScanning: Bool = false
+    var scanFeedback = 0
+
+    func manualScan() async {
+        guard !isScanning else { return }
+        scanFeedback += 1
+        await scanNow()
+    }
     var lastError: String?
     var testAlertStatus: String?
     var launchAtLogin: Bool = false

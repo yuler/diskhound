@@ -176,6 +176,8 @@ struct VercelButtonStyle: ButtonStyle {
 struct VercelSegmentedControl<Item: Hashable & Identifiable>: View {
     @Environment(\.colorScheme) private var colorScheme
     let items: [Item]
+    @Namespace private var indicator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var selection: Item
     let title: (Item) -> String
     var compact: Bool = false
@@ -193,15 +195,19 @@ struct VercelSegmentedControl<Item: Hashable & Identifiable>: View {
                         .foregroundStyle(isSelected ? t.fg : t.dim)
                         .frame(height: compact ? 21 : 24)
                         .padding(.horizontal, compact ? 9 : 11)
-                        .background(
-                            isSelected ? t.surfaceStrong : Color.clear,
-                            in: RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous)
-                        )
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous)
+                                    .fill(t.surfaceStrong)
+                                    .matchedGeometryEffect(id: "selected", in: indicator)
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
         .padding(2)
         .background(t.surface, in: RoundedRectangle(cornerRadius: t.radiusBtn + 2, style: .continuous))
         .overlay(
@@ -270,6 +276,7 @@ struct HeadroomRingView: View {
                 .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: clamped)
                 .onAppear { revealed = true }
 
+            ScanSweep(lineWidth: lineWidth)
             VStack(spacing: 2) {
                 Text(valueText)
                     .contentTransition(.numericText())

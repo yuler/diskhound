@@ -64,6 +64,7 @@ extension OverviewView {
                             }
                         }
                     }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: topDirs.map(\.id))
                 }
                 Spacer(minLength: 0)
             }
