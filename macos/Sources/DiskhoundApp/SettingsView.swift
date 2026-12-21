@@ -60,8 +60,8 @@ struct SettingsView: View {
         .onAppear {
             draft = appState.config
         }
-        .onChange(of: appState.config) { _, newVal in
-            draft = newVal
+        .onChange(of: appState.config) { old, newVal in
+            if draft == old { draft = newVal }
         }
     }
 

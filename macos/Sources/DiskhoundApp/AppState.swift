@@ -61,6 +61,8 @@ public enum InterfaceLanguage: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 @Observable
 final class AppState {
+    var selectedTab: MainTab = .home
+    var editingRecipe: PlaybookEditorDraft?
     var snapshot: DiskSnapshot?
     var level: DiskAlertLevel = .ok
     var directoryDeltas: [DirectoryDelta] = []

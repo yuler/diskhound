@@ -15,7 +15,6 @@ struct L10n: Sendable {
         switch tab {
         case .home: return t("Home", "概览")
         case .cleanups: return t("Cleanups", "清理")
-        case .settings: return t("Settings", "设置")
         }
     }
 
