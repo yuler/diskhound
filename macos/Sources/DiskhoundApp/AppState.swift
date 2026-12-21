@@ -28,11 +28,11 @@ public enum AppearanceMode: String, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
-    public var colorScheme: ColorScheme? {
+    public var nsAppearance: NSAppearance? {
         switch self {
         case .system: return nil
-        case .light: return .light
-        case .dark: return .dark
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
         }
     }
 }
@@ -44,11 +44,18 @@ public enum CapacityUnitMode: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
-public enum InterfaceLanguage: String, CaseIterable, Identifiable {
+public enum InterfaceLanguage: String, CaseIterable, Identifiable, Sendable {
     case english = "English"
     case chinese = "简体中文"
 
     public var id: String { rawValue }
+
+    public static func systemDefault(preferredLanguages: [String] = Locale.preferredLanguages) -> InterfaceLanguage {
+        guard let first = preferredLanguages.first?.lowercased() else {
+            return .english
+        }
+        return first.hasPrefix("zh") ? .chinese : .english
+    }
 }
 
 @MainActor
@@ -70,7 +77,10 @@ final class AppState {
 
     // Persisted UI preferences
     var appearanceMode: AppearanceMode {
-        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "dh.appearanceMode") }
+        didSet {
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: "dh.appearanceMode")
+            applyAppearance()
+        }
     }
     var capacityUnitMode: CapacityUnitMode {
         didSet { UserDefaults.standard.set(capacityUnitMode.rawValue, forKey: "dh.capacityUnitMode") }
@@ -78,6 +88,8 @@ final class AppState {
     var interfaceLanguage: InterfaceLanguage {
         didSet { UserDefaults.standard.set(interfaceLanguage.rawValue, forKey: "dh.interfaceLanguage") }
     }
+
+    var l10n: L10n { L10n(language: interfaceLanguage) }
     var showSpaceInMenuBar: Bool {
         didSet { UserDefaults.standard.set(showSpaceInMenuBar, forKey: "dh.showSpaceInMenuBar") }
     }
@@ -98,7 +110,7 @@ final class AppState {
         let defaults = UserDefaults.standard
         self.appearanceMode = defaults.string(forKey: "dh.appearanceMode").flatMap(AppearanceMode.init) ?? .system
         self.capacityUnitMode = defaults.string(forKey: "dh.capacityUnitMode").flatMap(CapacityUnitMode.init) ?? .decimal
-        self.interfaceLanguage = defaults.string(forKey: "dh.interfaceLanguage").flatMap(InterfaceLanguage.init) ?? .english
+        self.interfaceLanguage = defaults.string(forKey: "dh.interfaceLanguage").flatMap(InterfaceLanguage.init) ?? InterfaceLanguage.systemDefault()
         if defaults.object(forKey: "dh.showSpaceInMenuBar") != nil {
             self.showSpaceInMenuBar = defaults.bool(forKey: "dh.showSpaceInMenuBar")
         } else {
@@ -110,6 +122,7 @@ final class AppState {
             self.showInDock = true
         }
 
+        applyAppearance()
         applyDockVisibility()
         updateDockIcon(force: true)
 
@@ -123,6 +136,15 @@ final class AppState {
             startMonitoring()
         } catch {
             self.lastError = error.localizedDescription
+        }
+    }
+
+    func applyAppearance() {
+        guard let app = NSApp else { return }
+        let target = appearanceMode.nsAppearance
+        app.appearance = target
+        for window in app.windows {
+            window.appearance = target
         }
     }
 
@@ -150,10 +172,6 @@ final class AppState {
             size: NSSize(width: 512, height: 512),
             style: .dock
         )
-    }
-
-    var preferredColorScheme: ColorScheme? {
-        appearanceMode.colorScheme
     }
 
     var menuBarTitle: String {
@@ -355,19 +373,22 @@ final class AppState {
 
     func sendTestAlert() async {
         guard let service else { return }
-        testAlertStatus = "Sending..."
+        testAlertStatus = l10n.t("Sending...", "发送中...")
         do {
             let (_, outcome) = try await service.sendTestAlert(localNotifier: Self.makeLocalNotifier())
             if outcome.delivered {
-                testAlertStatus = "Delivered successfully"
+                testAlertStatus = l10n.t("Delivered successfully", "发送成功")
             } else if outcome.errors.isEmpty {
-                testAlertStatus = "No alert channel enabled (configure Command Hook, Webhook, or Local Notifications)"
+                testAlertStatus = l10n.t(
+                    "No alert channel enabled (configure Command Hook, Webhook, or Local Notifications)",
+                    "未启用任何告警渠道（请配置命令钩子、Webhook 或本地通知）"
+                )
             } else {
-                testAlertStatus = "Failed: " + outcome.errors.joined(separator: "; ")
+                testAlertStatus = l10n.t("Failed: ", "发送失败：") + outcome.errors.joined(separator: "; ")
             }
             reloadHistory()
         } catch {
-            testAlertStatus = "Error: \(error.localizedDescription)"
+            testAlertStatus = l10n.t("Error: ", "错误：") + error.localizedDescription
         }
     }
 
@@ -390,7 +411,7 @@ final class AppState {
             }
             self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         } catch {
-            self.lastError = "Launch at login failed: \(error.localizedDescription)"
+            self.lastError = l10n.t("Launch at login failed: ", "设置开机启动失败：") + error.localizedDescription
         }
     }
 

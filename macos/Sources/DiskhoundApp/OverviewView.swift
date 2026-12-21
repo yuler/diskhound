@@ -27,11 +27,12 @@ struct OverviewView: View {
     }
 
     private func leftSummaryCard(_ t: ThemeTokens) -> some View {
-        VercelCard(padding: EdgeInsets(top: 15, leading: 17, bottom: 15, trailing: 17)) {
+        let l = appState.l10n
+        return VercelCard(padding: EdgeInsets(top: 15, leading: 17, bottom: 15, trailing: 17)) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 7) {
                     StatusDotView(level: appState.level)
-                    Text("Disk Headroom")
+                    Text(l.t("Disk Headroom", "磁盘余量"))
                         .font(.system(size: 15, weight: .semibold))
                         .tracking(-0.2)
                         .foregroundStyle(t.fg)
@@ -46,20 +47,20 @@ struct OverviewView: View {
                         HeadroomRingView(
                             usedRatio: snap.usedPercentage / 100.0,
                             valueText: appState.formatCompact(snap.hardAvailableBytes),
-                            subtitle: "Hard Free",
+                            subtitle: l.t("Hard Free", "真实可用"),
                             size: 108
                         )
                         HStack(spacing: 4) {
-                            Text(statusLabel)
-                            Text("· Volume")
+                            Text(l.alertLevel(appState.level))
+                            Text(l.t("· Volume", "· 卷"))
                             Text(snap.volumePath)
                                 .font(.system(size: 11, design: .monospaced))
                         }
                         .font(.system(size: 11))
                         .foregroundStyle(t.dim)
                     } else {
-                        HeadroomRingView(usedRatio: 0.1, valueText: "--", subtitle: "Sampling", size: 108)
-                        Text("Sampling volume...")
+                        HeadroomRingView(usedRatio: 0.1, valueText: "--", subtitle: l.t("Sampling", "采样中"), size: 108)
+                        Text(l.t("Sampling volume...", "正在采样卷..."))
                             .font(.system(size: 11))
                             .foregroundStyle(t.dim)
                     }
@@ -71,7 +72,7 @@ struct OverviewView: View {
                 // Used capacity bar
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Used Capacity")
+                        Text(l.t("Used Capacity", "已用容量"))
                             .font(.system(size: 11))
                             .foregroundStyle(t.dim)
                         Spacer()
@@ -80,7 +81,7 @@ struct OverviewView: View {
                                 Text(String(format: "%.1f%%", snap.usedPercentage))
                                     .fontWeight(.semibold)
                                     .foregroundStyle(t.fg)
-                                Text("of \(appState.formatCompact(snap.totalBytes))")
+                                Text(l.t("of \(appState.formatCompact(snap.totalBytes))", "共 \(appState.formatCompact(snap.totalBytes))"))
                                     .foregroundStyle(t.dim)
                             }
                             .font(.system(size: 11))
@@ -99,14 +100,14 @@ struct OverviewView: View {
                     HairlineDivider()
                         .padding(.bottom, 6)
 
-                    kvRow("Purgeable") {
+                    kvRow(l.t("Purgeable", "可清除")) {
                         Text(appState.snapshot.map { appState.formatHuman($0.purgeableBytes) } ?? "--")
                             .font(.system(size: 12.5, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(t.fg)
                     }
                     HairlineDivider()
-                    kvRow("Redline") {
+                    kvRow(l.t("Redline", "红线")) {
                         HStack(spacing: 3) {
                             Text("\(Int(appState.config.warningGB))G")
                                 .foregroundStyle(t.warn)
@@ -119,7 +120,7 @@ struct OverviewView: View {
                         .monospacedDigit()
                     }
                     HairlineDivider()
-                    kvRow("Last Sample") {
+                    kvRow(l.t("Last Sample", "最近采样")) {
                         Text(appState.snapshot?.timestamp.formatted(date: .omitted, time: .standard) ?? "--")
                             .font(.system(size: 11.5, design: .monospaced))
                             .monospacedDigit()
@@ -141,10 +142,11 @@ struct OverviewView: View {
     }
 
     private func trajectoryCard(_ t: ThemeTokens) -> some View {
-        VercelCard(padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)) {
+        let l = appState.l10n
+        return VercelCard(padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Trajectory")
+                    Text(l.t("Trajectory", "趋势"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(t.fg)
                     Spacer()
@@ -164,10 +166,10 @@ struct OverviewView: View {
                         Image(systemName: "chart.xyaxis.line")
                             .font(.system(size: 20))
                             .foregroundStyle(t.dim)
-                        Text("No trajectory samples yet")
+                        Text(l.t("No trajectory samples yet", "暂无趋势采样记录"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(t.fg)
-                        Text("Recorded automatically every \(appState.config.sampleIntervalSeconds)s")
+                        Text(l.t("Recorded automatically every \(appState.config.sampleIntervalSeconds)s", "每 \(appState.config.sampleIntervalSeconds) 秒自动记录一次"))
                             .font(.system(size: 11))
                             .foregroundStyle(t.dim)
                     }
@@ -194,7 +196,7 @@ struct OverviewView: View {
                             .foregroundStyle(t.warn)
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                             .annotation(position: .top, alignment: .trailing) {
-                                Text("Warn \(Int(appState.config.warningGB))G")
+                                Text(l.t("Warn \(Int(appState.config.warningGB))G", "警告 \(Int(appState.config.warningGB))G"))
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(t.warn)
                             }
@@ -230,21 +232,22 @@ struct OverviewView: View {
     }
 
     private func watchedDirsCard(_ t: ThemeTokens) -> some View {
-        VercelCard(padding: EdgeInsets(top: 13, leading: 16, bottom: 13, trailing: 16)) {
+        let l = appState.l10n
+        return VercelCard(padding: EdgeInsets(top: 13, leading: 16, bottom: 13, trailing: 16)) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Watched Directories")
+                    Text(l.t("Watched Directories", "监控目录"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(t.fg)
                     Spacer()
-                    Text("Top 3 · 24h growth")
+                    Text(l.t("Top 3 · 24h growth", "前 3 项 · 24 小时增长"))
                         .font(.system(size: 11))
                         .foregroundStyle(t.dim)
                 }
 
                 let topDirs = Array(appState.directoryDeltas.filter(\.exists).prefix(3))
                 if topDirs.isEmpty {
-                    Text("Click Scan to inspect configured directories.")
+                    Text(l.t("Click Scan to inspect configured directories.", "点击「扫描」检查已配置的监控目录。"))
                         .font(.system(size: 12))
                         .foregroundStyle(t.dim)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -280,14 +283,6 @@ struct OverviewView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-    }
-
-    private var statusLabel: String {
-        switch appState.level {
-        case .ok: return "Healthy"
-        case .warning: return "Warning"
-        case .critical: return "Critical"
         }
     }
 

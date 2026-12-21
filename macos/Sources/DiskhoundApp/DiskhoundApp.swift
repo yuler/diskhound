@@ -16,6 +16,9 @@ final class DiskhoundAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let showInDock = UserDefaults.standard.object(forKey: "dh.showInDock") as? Bool ?? true
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+        let savedMode = UserDefaults.standard.string(forKey: "dh.appearanceMode")
+            .flatMap(AppearanceMode.init) ?? .system
+        NSApp.appearance = savedMode.nsAppearance
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -43,9 +46,9 @@ struct DiskhoundApp: App {
             MenuBarPopoverView(appState: appState) {
                 openDashboard()
             }
-            .preferredColorScheme(appState.preferredColorScheme)
             .onAppear {
                 appDelegate.onReopen = { openDashboard() }
+                appState.applyAppearance()
             }
         } label: {
             Image(nsImage: DynamicIconRenderer.renderMenuBarCompositeImage(
@@ -59,9 +62,9 @@ struct DiskhoundApp: App {
         Window("Diskhound", id: "dashboard") {
             DashboardView(appState: appState)
                 .frame(minWidth: 820, minHeight: 520)
-                .preferredColorScheme(appState.preferredColorScheme)
                 .onAppear {
                     appDelegate.onReopen = { openDashboard() }
+                    appState.applyAppearance()
                     appState.updateDockIcon(force: true)
                 }
         }
@@ -84,6 +87,7 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
+        let l = appState.l10n
 
         VStack(alignment: .leading, spacing: 14) {
             // Header
@@ -106,13 +110,13 @@ struct MenuBarPopoverView: View {
                         HeadroomRingView(
                             usedRatio: snap.usedPercentage / 100.0,
                             valueText: appState.formatCompact(snap.hardAvailableBytes),
-                            subtitle: "Free",
+                            subtitle: l.t("Free", "可用"),
                             size: 80
                         )
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("Purgeable")
+                                Text(l.t("Purgeable", "可清除"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(t.dim)
                                 Spacer()
@@ -122,7 +126,7 @@ struct MenuBarPopoverView: View {
                                     .foregroundStyle(t.fg)
                             }
                             HStack {
-                                Text("Used")
+                                Text(l.t("Used", "已用"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(t.dim)
                                 Spacer()
@@ -134,7 +138,7 @@ struct MenuBarPopoverView: View {
                             HairlineProgressBar(progress: snap.usedPercentage / 100.0)
                                 .padding(.vertical, 2)
                             HStack {
-                                Text("Redline")
+                                Text(l.t("Redline", "红线"))
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(t.dim)
                                 Spacer()
@@ -154,7 +158,7 @@ struct MenuBarPopoverView: View {
                 } else {
                     HStack {
                         ProgressView().controlSize(.small)
-                        Text("Sampling disk...")
+                        Text(l.t("Sampling disk...", "正在采样磁盘..."))
                             .font(.system(size: 12))
                             .foregroundStyle(t.dim)
                         Spacer()
@@ -166,7 +170,7 @@ struct MenuBarPopoverView: View {
             // 24h Growth Top 3
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    KickerText("24h Growth")
+                    KickerText(l.t("24h Growth", "24 小时增长"))
                     Spacer()
                     if let ts = appState.snapshot?.timestamp {
                         Text(ts.formatted(date: .omitted, time: .standard))
@@ -179,7 +183,7 @@ struct MenuBarPopoverView: View {
 
                 let topDirs = Array(appState.directoryDeltas.filter(\.exists).prefix(3))
                 if topDirs.isEmpty {
-                    Text("No directory scan yet")
+                    Text(l.t("No directory scan yet", "暂未扫描目录"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(t.dim)
                         .padding(.vertical, 8)
@@ -223,7 +227,7 @@ struct MenuBarPopoverView: View {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 11, weight: .medium))
                         }
-                        Text("Scan")
+                        Text(l.t("Scan", "扫描"))
                     }
                 }
                 .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -238,7 +242,7 @@ struct MenuBarPopoverView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text("Home")
+                            Text(l.t("Home", "主界面"))
                         }
                     }
                     .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
@@ -250,7 +254,7 @@ struct MenuBarPopoverView: View {
                             .font(.system(size: 11, weight: .medium))
                     }
                     .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true, iconOnly: true))
-                    .help("Quit Diskhound")
+                    .help(l.t("Quit Diskhound", "退出 Diskhound"))
                 }
             }
             .padding(.top, 2)
@@ -270,6 +274,7 @@ struct DashboardView: View {
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
+        let l = appState.l10n
 
         VStack(spacing: 0) {
             // Custom 48px Window Chrome
@@ -278,7 +283,7 @@ struct DashboardView: View {
                 VercelSegmentedControl(
                     items: MainTab.allCases,
                     selection: $selectedTab,
-                    title: \.rawValue,
+                    title: { l.tab($0) },
                     compact: false
                 )
 
@@ -305,7 +310,7 @@ struct DashboardView: View {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11, weight: .medium))
                             }
-                            Text("Scan")
+                            Text(l.t("Scan", "扫描"))
                         }
                     }
                     .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
