@@ -248,7 +248,7 @@ final class AppState {
     func startMonitoring() {
         wakeTask?.cancel()
         wakeTask = Task { [weak self] in
-            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
+            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification).map({ _ in () }) {
                 guard !Task.isCancelled else { break }
                 await self?.scanNow(forceDirectories: false)
             }
