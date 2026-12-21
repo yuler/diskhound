@@ -65,7 +65,7 @@ struct DiskhoundCLI {
             print("\nWatched Directories (sorted by 24h growth / size):")
             for d in deltas.filter(\.exists).prefix(10) {
                 let sizeCol = ByteFormatting.human(d.currentBytes).padding(toLength: 10, withPad: " ", startingAt: 0)
-                let deltaCol = ByteFormatting.signedDelta(d.delta24hBytes).padding(toLength: 12, withPad: " ", startingAt: 0)
+                let deltaCol = (d.hasBaseline ? ByteFormatting.signedDelta(d.delta24hBytes) : "—").padding(toLength: 12, withPad: " ", startingAt: 0)
                 print("  \(sizeCol)  \(deltaCol)  \(d.label) (\(d.path))")
             }
         }

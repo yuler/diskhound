@@ -42,12 +42,7 @@ public final class WatchdogService: @unchecked Sendable {
             config: config
         )
 
-        if shouldScanDirs {
-            let samples = DirectoryScanner.scan(entries: config.watchedDirectories, timestamp: snapshot.timestamp)
-            try historyStore.recordDirectorySamples(samples)
-        }
-
-        let deltas = (try? historyStore.fetchDirectoryDeltas(lookbackHours: 24.0)) ?? []
+        var deltas = (try? historyStore.fetchDirectoryDeltas(lookbackHours: 24.0)) ?? []
         let level = AlertEvaluator.classify(
             hardAvailableGB: snapshot.hardAvailableGB,
             warningGB: config.warningGB,
@@ -71,7 +66,7 @@ public final class WatchdogService: @unchecked Sendable {
                     level: decision.level,
                     isRecovery: decision.isRecovery,
                     config: config,
-                    topDirectories: deltas
+                    topDirectories: deltas.filter { $0.hasBaseline && $0.exists }
                 )
                 let res = await AlertDispatcher.dispatch(
                     payload: payload,
@@ -88,6 +83,12 @@ public final class WatchdogService: @unchecked Sendable {
                     errorMessage: res.errors.isEmpty ? nil : res.errors.joined(separator: "; ")
                 ))
             }
+        }
+
+        if shouldScanDirs {
+            let samples = DirectoryScanner.scan(entries: config.watchedDirectories, timestamp: snapshot.timestamp)
+            try historyStore.recordDirectorySamples(samples)
+            deltas = try historyStore.fetchDirectoryDeltas()
         }
 
         pruneIfNeeded(retentionDays: config.retentionDays, now: snapshot.timestamp)
@@ -119,7 +120,7 @@ public final class WatchdogService: @unchecked Sendable {
             isRecovery: false,
             isTest: true,
             config: config,
-            topDirectories: deltas
+            topDirectories: deltas.filter { $0.hasBaseline && $0.exists }
         )
         let outcome = await AlertDispatcher.dispatch(
             payload: payload,
@@ -160,7 +161,7 @@ public final class WatchdogService: @unchecked Sendable {
         }
 
         if let lastScan = lastDirectoryScanTime,
-           snapshot.timestamp.timeIntervalSince(lastScan) >= Double(config.directoryScanIntervalSeconds) {
+           snapshot.timestamp.timeIntervalSince(lastScan) >= Double(config.directoryScanIntervalSeconds) * (ProcessInfo.processInfo.isLowPowerModeEnabled ? 2 : 1) {
             lastDirectoryScanTime = snapshot.timestamp
             return true
         }

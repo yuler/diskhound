@@ -203,7 +203,7 @@ struct MenuBarPopoverView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(t.fg)
                             DeltaTagView(
-                                text: appState.formatSignedDelta(dir.delta24hBytes),
+                                text: dir.hasBaseline ? appState.formatSignedDelta(dir.delta24hBytes) : "—",
                                 isGrowing: dir.delta24hBytes > 0
                             )
                         }
