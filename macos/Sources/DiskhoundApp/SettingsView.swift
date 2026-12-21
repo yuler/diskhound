@@ -20,6 +20,16 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .config: return "doc.text"
         }
     }
+
+    func title(_ l: L10n) -> String {
+        switch self {
+        case .general: return l.t("General", "通用")
+        case .monitoring: return l.t("Monitoring", "监控")
+        case .directories: return l.t("Directories", "目录")
+        case .alerts: return l.t("Alerts", "告警")
+        case .config: return l.t("Config", "配置")
+        }
+    }
 }
 
 /// Row 04: Settings — 1:1 standard left-right sidebar layout with grouped navigation.
@@ -56,15 +66,16 @@ struct SettingsView: View {
     // MARK: - Left Sidebar
 
     private func sidebar(_ t: ThemeTokens) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sidebarGroup("App", items: [.general], t: t)
+        let l = appState.l10n
+        return VStack(alignment: .leading, spacing: 14) {
+            sidebarGroup(l.t("App", "应用"), items: [.general], t: t)
             sidebarGroup("Diskhound", items: [.monitoring, .directories, .alerts, .config], t: t)
 
             Spacer()
 
             VStack(alignment: .leading, spacing: 8) {
                 HairlineDivider()
-                Text(savedBanner ? "config.toml · Saved" : "config.toml · Synced")
+                Text(savedBanner ? l.t("config.toml · Saved", "config.toml · 已保存") : l.t("config.toml · Synced", "config.toml · 已同步"))
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(t.dim)
                     .padding(.horizontal, 10)
@@ -78,7 +89,8 @@ struct SettingsView: View {
     }
 
     private func sidebarGroup(_ label: String, items: [SettingsSection], t: ThemeTokens) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let l = appState.l10n
+        return VStack(alignment: .leading, spacing: 2) {
             KickerText(label)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
@@ -92,7 +104,7 @@ struct SettingsView: View {
                         Image(systemName: item.icon)
                             .font(.system(size: 12))
                             .frame(width: 15)
-                        Text(item.rawValue)
+                        Text(item.title(l))
                             .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                         Spacer()
                     }
@@ -140,53 +152,37 @@ struct SettingsView: View {
     // MARK: - General
 
     private func generalSection(_ t: ThemeTokens) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("General", subtitle: "Appearance, language, and macOS menu bar behavior.", t: t)
+        let l = appState.l10n
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(
+                l.t("General", "通用"),
+                subtitle: l.t("Appearance, language, and macOS menu bar behavior.", "外观、语言与 macOS 菜单栏行为。"),
+                t: t
+            )
 
             VercelCard(padding: EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15)) {
                 VStack(alignment: .leading, spacing: 0) {
-                    KickerText("Appearance")
+                    KickerText(l.t("Appearance", "外观"))
                         .padding(.bottom, 6)
 
                     settingRow(
-                        title: "Color Mode",
-                        subtitle: "Follow macOS appearance or lock light/dark",
+                        title: l.t("Theme", "主题"),
+                        subtitle: l.t("Follow macOS appearance or lock light/dark", "跟随 macOS 外观或锁定浅色 / 深色"),
                         t: t
                     ) {
                         VercelSegmentedControl(
                             items: AppearanceMode.allCases,
                             selection: $appState.appearanceMode,
-                            title: \.rawValue,
+                            title: { l.appearance($0) },
                             compact: true
                         )
-                    }
-
-                    HairlineDivider()
-
-                    settingRow(
-                        title: "Theme Palette",
-                        subtitle: "Design token preset for surfaces & accents",
-                        t: t
-                    ) {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(t.fg)
-                                .frame(width: 8, height: 8)
-                            Text("Vercel · Monochrome")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(t.fg)
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(height: 25)
-                        .background(t.codeBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(t.line, lineWidth: 1))
                     }
                 }
             }
 
             VercelCard(padding: EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15)) {
                 VStack(alignment: .leading, spacing: 0) {
-                    KickerText("Language & Units")
+                    KickerText(l.t("Language & Units", "语言与单位"))
                         .padding(.bottom, 6)
 
                     HStack {
@@ -194,39 +190,24 @@ struct SettingsView: View {
                             Image(systemName: "globe")
                                 .font(.system(size: 12))
                                 .foregroundStyle(t.dim)
-                            Text("Interface Language")
+                            Text(l.t("Interface Language", "界面语言"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(t.fg)
                         }
                         Spacer()
-                        Menu {
-                            ForEach(InterfaceLanguage.allCases) { lang in
-                                Button(lang.rawValue) {
-                                    appState.interfaceLanguage = lang
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(appState.interfaceLanguage.rawValue)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(t.fg)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(t.dim)
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(height: 25)
-                            .background(t.codeBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(t.line, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
+                        VercelSegmentedControl(
+                            items: InterfaceLanguage.allCases,
+                            selection: $appState.interfaceLanguage,
+                            title: \.rawValue,
+                            compact: true
+                        )
                     }
                     .padding(.vertical, 8)
 
                     HairlineDivider()
 
                     HStack {
-                        Text("Disk Capacity Units")
+                        Text(l.t("Disk Capacity Units", "磁盘容量单位"))
                             .font(.system(size: 12))
                             .foregroundStyle(t.fg)
                         Spacer()
@@ -243,11 +224,11 @@ struct SettingsView: View {
 
             VercelCard(padding: EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15)) {
                 VStack(alignment: .leading, spacing: 0) {
-                    KickerText("System")
+                    KickerText(l.t("System", "系统"))
                         .padding(.bottom, 6)
 
                     HStack {
-                        Text("Launch Diskhound at Login")
+                        Text(l.t("Launch Diskhound at Login", "登录时启动 Diskhound"))
                             .font(.system(size: 12))
                             .foregroundStyle(t.fg)
                         Spacer()
@@ -261,7 +242,7 @@ struct SettingsView: View {
                     HairlineDivider()
 
                     HStack {
-                        Text("Show Remaining Space in Menu Bar")
+                        Text(l.t("Show Remaining Space in Menu Bar", "在菜单栏显示剩余空间"))
                             .font(.system(size: 12))
                             .foregroundStyle(t.fg)
                         Spacer()
@@ -272,7 +253,7 @@ struct SettingsView: View {
                     HairlineDivider()
 
                     HStack {
-                        Text("Show Diskhound in Dock")
+                        Text(l.t("Show Diskhound in Dock", "在程序坞中显示 Diskhound"))
                             .font(.system(size: 12))
                             .foregroundStyle(t.fg)
                         Spacer()
@@ -287,16 +268,21 @@ struct SettingsView: View {
     // MARK: - Monitoring
 
     private func monitoringSection(_ t: ThemeTokens) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Monitoring", subtitle: "Headroom redlines, sampling cadence, and retention.", t: t)
+        let l = appState.l10n
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(
+                l.t("Monitoring", "监控"),
+                subtitle: l.t("Headroom redlines, sampling cadence, and retention.", "余量红线、采样频率与历史保留。"),
+                t: t
+            )
 
             VercelCard(padding: EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15)) {
                 VStack(alignment: .leading, spacing: 0) {
-                    KickerText("Thresholds & Sampling")
+                    KickerText(l.t("Thresholds & Sampling", "阈值与采样"))
                         .padding(.bottom, 6)
 
                     HStack {
-                        Text("Warn / Crit Redline")
+                        Text(l.t("Warn / Crit Redline", "警告 / 严重红线"))
                             .font(.system(size: 12))
                             .foregroundStyle(t.fg)
                         Spacer()
@@ -310,7 +296,7 @@ struct SettingsView: View {
                     HairlineDivider()
 
                     HStack {
-                        Text("Sample / Directory Scan")
+                        Text(l.t("Sample / Directory Scan", "采样 / 目录扫描间隔"))
                             .font(.system(size: 12))
                             .foregroundStyle(t.fg)
                         Spacer()
@@ -324,7 +310,7 @@ struct SettingsView: View {
                     HairlineDivider()
 
                     HStack {
-                        Text("Cooldown / History Keep")
+                        Text(l.t("Cooldown / History Keep", "告警冷却 / 历史保留"))
                             .font(.system(size: 12))
                             .foregroundStyle(t.fg)
                         Spacer()
@@ -344,12 +330,17 @@ struct SettingsView: View {
     // MARK: - Directories
 
     private func directoriesSection(_ t: ThemeTokens) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Directories", subtitle: "Folders scanned for 24h growth deltas and top consumers.", t: t)
+        let l = appState.l10n
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(
+                l.t("Directories", "目录"),
+                subtitle: l.t("Folders scanned for 24h growth deltas and top consumers.", "用于统计 24 小时增长与占用排行的目录。"),
+                t: t
+            )
 
             VercelCard(padding: EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15)) {
                 VStack(alignment: .leading, spacing: 0) {
-                    KickerText("Watched Directories (\(draft.watchedDirectories.count))")
+                    KickerText(l.t("Watched Directories (\(draft.watchedDirectories.count))", "监控目录（\(draft.watchedDirectories.count)）"))
                         .padding(.bottom, 6)
 
                     ForEach(Array(draft.watchedDirectories.enumerated()), id: \.offset) { idx, dir in
@@ -384,9 +375,9 @@ struct SettingsView: View {
 
             VercelCard(padding: EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15)) {
                 VStack(alignment: .leading, spacing: 8) {
-                    KickerText("Add Folder")
+                    KickerText(l.t("Add Folder", "添加目录"))
                     HStack(spacing: 8) {
-                        TextField("Label", text: $newDirLabel)
+                        TextField(l.t("Label", "名称"), text: $newDirLabel)
                             .textFieldStyle(.plain)
                             .font(.system(size: 11.5))
                             .padding(.horizontal, 9)
@@ -402,7 +393,7 @@ struct SettingsView: View {
                             .background(t.codeBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(t.line, lineWidth: 1))
 
-                        Button("Browse") {
+                        Button(l.t("Browse", "浏览")) {
                             pickDirectory()
                         }
                         .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -419,7 +410,7 @@ struct SettingsView: View {
                             HStack(spacing: 3) {
                                 Image(systemName: "plus")
                                     .font(.system(size: 10, weight: .semibold))
-                                Text("Add")
+                                Text(l.t("Add", "添加"))
                             }
                         }
                         .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
@@ -432,13 +423,18 @@ struct SettingsView: View {
     // MARK: - Alerts
 
     private func alertsSection(_ t: ThemeTokens) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Alerts", subtitle: "Local notifications, shell command hooks, and webhooks.", t: t)
+        let l = appState.l10n
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(
+                l.t("Alerts", "告警"),
+                subtitle: l.t("Local notifications, shell command hooks, and webhooks.", "本地通知、命令钩子与 Webhook。"),
+                t: t
+            )
 
             VercelCard(padding: EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15)) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        KickerText("Alert Channels")
+                        KickerText(l.t("Alert Channels", "告警渠道"))
                         Spacer()
                         Button {
                             persistDraft()
@@ -447,14 +443,14 @@ struct SettingsView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "bell")
                                     .font(.system(size: 10.5))
-                                Text("Test")
+                                Text(l.t("Test", "测试"))
                             }
                         }
                         .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
                     }
 
                     HStack {
-                        Text("macOS Local Notifications")
+                        Text(l.t("macOS Local Notifications", "macOS 本地通知"))
                             .font(.system(size: 12))
                             .foregroundStyle(t.fg)
                         Spacer()
@@ -465,7 +461,7 @@ struct SettingsView: View {
                     HairlineDivider()
 
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Command Hook (DISKHOUND_* env vars + JSON stdin)")
+                        Text(l.t("Command Hook (DISKHOUND_* env vars + JSON stdin)", "命令钩子（DISKHOUND_* 环境变量 + JSON 标准输入）"))
                             .font(.system(size: 11))
                             .foregroundStyle(t.dim)
                         TextField("beep send --title \"$DISKHOUND_TITLE\" \"$DISKHOUND_BODY\"", text: $draft.alertCommand)
@@ -480,7 +476,7 @@ struct SettingsView: View {
                     HairlineDivider()
 
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Webhook URL (optional HTTP POST JSON)")
+                        Text(l.t("Webhook URL (optional HTTP POST JSON)", "Webhook 地址（可选，HTTP POST JSON）"))
                             .font(.system(size: 11))
                             .foregroundStyle(t.dim)
                         TextField("https://hooks.example.com/diskhound", text: $draft.alertWebhookURL)
@@ -507,12 +503,17 @@ struct SettingsView: View {
     // MARK: - Config
 
     private func configSection(_ t: ThemeTokens) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Config", subtitle: "Plain-text TOML files kept in sync with the CLI.", t: t)
+        let l = appState.l10n
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(
+                l.t("Config", "配置"),
+                subtitle: l.t("Plain-text TOML files kept in sync with the CLI.", "与 CLI 实时同步的纯文本 TOML 配置文件。"),
+                t: t
+            )
 
             VercelCard(padding: EdgeInsets(top: 12, leading: 15, bottom: 12, trailing: 15)) {
                 VStack(alignment: .leading, spacing: 0) {
-                    KickerText("Files")
+                    KickerText(l.t("Files", "文件"))
                         .padding(.bottom, 6)
 
                     HStack {
@@ -525,7 +526,7 @@ struct SettingsView: View {
                                 .foregroundStyle(t.dim)
                         }
                         Spacer()
-                        Button("Open") {
+                        Button(l.t("Open", "打开")) {
                             NSWorkspace.shared.open(appState.configDirectoryURL.appendingPathComponent("config.toml"))
                         }
                         .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -544,7 +545,7 @@ struct SettingsView: View {
                                 .foregroundStyle(t.dim)
                         }
                         Spacer()
-                        Button("Open") {
+                        Button(l.t("Open", "打开")) {
                             NSWorkspace.shared.open(appState.configDirectoryURL.appendingPathComponent("recipes.toml"))
                         }
                         .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -560,7 +561,7 @@ struct SettingsView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "folder")
                             .font(.system(size: 10.5))
-                        Text("Open Config Folder")
+                        Text(l.t("Open Config Folder", "打开配置目录"))
                     }
                 }
                 .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -574,7 +575,7 @@ struct SettingsView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 10.5))
-                        Text("Reload from Disk")
+                        Text(l.t("Reload from Disk", "从磁盘重新加载"))
                     }
                 }
                 .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
@@ -653,7 +654,8 @@ struct SettingsView: View {
     }
 
     private func saveFooter(_ t: ThemeTokens) -> some View {
-        HStack {
+        let l = appState.l10n
+        return HStack {
             Text("~/.config/diskhound/config.toml")
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(t.dim)
@@ -665,7 +667,7 @@ struct SettingsView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "folder")
                             .font(.system(size: 10.5))
-                        Text("Open Config")
+                        Text(l.t("Open Config", "打开配置"))
                     }
                 }
                 .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -676,7 +678,7 @@ struct SettingsView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark")
                             .font(.system(size: 10.5, weight: .semibold))
-                        Text(savedBanner ? "Saved" : "Save")
+                        Text(savedBanner ? l.t("Saved", "已保存") : l.t("Save", "保存"))
                     }
                 }
                 .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))

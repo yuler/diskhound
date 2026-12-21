@@ -19,6 +19,7 @@ struct CleanupsView: View {
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
+        let l = appState.l10n
         let customCount = appState.recipes.filter { appState.isCustomRecipe($0) }.count
         let builtInCount = appState.recipes.count - customCount
 
@@ -26,10 +27,13 @@ struct CleanupsView: View {
             // Header
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Cleanup Playbooks")
+                    Text(l.t("Cleanup Playbooks", "清理方案"))
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(t.fg)
-                    Text("\(appState.recipes.count) playbooks (\(builtInCount) built-in · \(customCount) custom) · ~/.config/diskhound/recipes.toml")
+                    Text(l.t(
+                        "\(appState.recipes.count) playbooks (\(builtInCount) built-in · \(customCount) custom) · ~/.config/diskhound/recipes.toml",
+                        "共 \(appState.recipes.count) 个方案（\(builtInCount) 个内置 · \(customCount) 个自定义）· ~/.config/diskhound/recipes.toml"
+                    ))
                         .font(.system(size: 11))
                         .foregroundStyle(t.dim)
                 }
@@ -43,7 +47,7 @@ struct CleanupsView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 10.5))
-                            Text("Refresh")
+                            Text(l.t("Refresh", "刷新"))
                         }
                     }
                     .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -55,7 +59,7 @@ struct CleanupsView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "folder")
                                 .font(.system(size: 10.5))
-                            Text("Open TOML")
+                            Text(l.t("Open TOML", "打开 TOML"))
                         }
                     }
                     .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -66,7 +70,7 @@ struct CleanupsView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "plus")
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text("New Playbook")
+                            Text(l.t("New Playbook", "新建方案"))
                         }
                     }
                     .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
@@ -77,7 +81,7 @@ struct CleanupsView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(appState.recipes) { recipe in
-                        recipeCard(recipe, t: t)
+                        recipeCard(recipe, t: t, l: l)
                     }
                 }
                 .padding(.bottom, 4)
@@ -86,7 +90,7 @@ struct CleanupsView: View {
             // Footer summary bar
             HStack {
                 HStack(spacing: 4) {
-                    Text("Total reclaimable estimate:")
+                    Text(l.t("Total reclaimable estimate:", "预计可释放总计："))
                         .foregroundStyle(t.dim)
                     Text(appState.formatHuman(appState.totalReclaimableEstimateBytes))
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -94,7 +98,7 @@ struct CleanupsView: View {
                         .foregroundStyle(t.fg)
                 }
                 Spacer()
-                Text("Click edit on any playbook to customize command or target paths")
+                Text(l.t("Click edit on any playbook to customize command or target paths", "点击任意方案的编辑按钮可自定义命令或目标路径"))
                     .foregroundStyle(t.dim)
             }
             .font(.system(size: 11))
@@ -105,14 +109,14 @@ struct CleanupsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(t.win)
         .confirmationDialog(
-            "Run Cleanup Playbook?",
+            l.t("Run Cleanup Playbook?", "运行清理方案？"),
             isPresented: Binding(
                 get: { pendingRecipe != nil },
                 set: { if !$0 { pendingRecipe = nil } }
             ),
             presenting: pendingRecipe
         ) { recipe in
-            Button("Run \(recipe.name)", role: recipe.risk == .caution ? .destructive : .none) {
+            Button(l.t("Run \(recipe.name)", "运行 \(recipe.name)"), role: recipe.risk == .caution ? .destructive : .none) {
                 let target = recipe
                 pendingRecipe = nil
                 runningRecipeID = target.id
@@ -122,11 +126,11 @@ struct CleanupsView: View {
                     lastResult = result
                 }
             }
-            Button("Cancel", role: .cancel) {
+            Button(l.t("Cancel", "取消"), role: .cancel) {
                 pendingRecipe = nil
             }
         } message: { recipe in
-            Text("This will execute:\n\(recipe.command)")
+            Text(l.t("This will execute:\n\(recipe.command)", "将执行以下命令：\n\(recipe.command)"))
         }
         .sheet(item: Binding(
             get: { lastResult.map { CleanupResultBox(result: $0) } },
@@ -135,10 +139,10 @@ struct CleanupsView: View {
             CleanupResultSheet(appState: appState, result: box.result) {
                 lastResult = nil
             }
-            .preferredColorScheme(appState.preferredColorScheme)
         }
         .sheet(item: $editingRecipe) { draft in
             PlaybookEditorSheet(
+                l10n: l,
                 draft: draft,
                 onSave: { recipe in
                     appState.saveRecipe(recipe)
@@ -152,11 +156,10 @@ struct CleanupsView: View {
                     editingRecipe = nil
                 }
             )
-            .preferredColorScheme(appState.preferredColorScheme)
         }
     }
 
-    private func recipeCard(_ recipe: CleanupRecipe, t: ThemeTokens) -> some View {
+    private func recipeCard(_ recipe: CleanupRecipe, t: ThemeTokens, l: L10n) -> some View {
         VercelCard(padding: EdgeInsets(top: 13, leading: 14, bottom: 13, trailing: 14)) {
             VStack(alignment: .leading, spacing: 8) {
                 // Row 1: Title + Risk + Custom + Estimate
@@ -166,10 +169,10 @@ struct CleanupsView: View {
                         .foregroundStyle(t.fg)
                         .lineLimit(1)
 
-                    RiskBadge(risk: recipe.risk)
+                    RiskBadge(risk: recipe.risk, l10n: l)
 
                     if appState.isCustomRecipe(recipe) {
-                        Text("CUSTOM")
+                        Text(l.t("CUSTOM", "自定义"))
                             .font(.system(size: 9.5, weight: .semibold))
                             .tracking(0.4)
                             .foregroundStyle(t.accent)
@@ -182,7 +185,7 @@ struct CleanupsView: View {
 
                     if let est = appState.recipeEstimates[recipe.id], est > 0 {
                         if appState.isPartialPruneRecipe(recipe) {
-                            Text("Total \(appState.formatHuman(est))")
+                            Text(l.t("Total \(appState.formatHuman(est))", "总计 \(appState.formatHuman(est))"))
                                 .font(.system(size: 11, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(t.dim)
@@ -200,7 +203,7 @@ struct CleanupsView: View {
                 }
 
                 // Row 2: Description
-                Text(recipe.description.isEmpty ? "No description" : recipe.description)
+                Text(recipe.description.isEmpty ? l.t("No description", "暂无描述") : recipe.description)
                     .font(.system(size: 11))
                     .foregroundStyle(t.dim)
                     .lineLimit(2)
@@ -230,7 +233,7 @@ struct CleanupsView: View {
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true, iconOnly: true))
-                        .help("Edit Playbook")
+                        .help(l.t("Edit Playbook", "编辑方案"))
 
                         Button {
                             NSPasteboard.general.clearContents()
@@ -240,7 +243,7 @@ struct CleanupsView: View {
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true, iconOnly: true))
-                        .help("Copy Command")
+                        .help(l.t("Copy Command", "复制命令"))
                     }
 
                     Spacer()
@@ -255,7 +258,7 @@ struct CleanupsView: View {
                                 Image(systemName: "play.fill")
                                     .font(.system(size: 9))
                             }
-                            Text(runningRecipeID == recipe.id ? "Running" : "Run")
+                            Text(runningRecipeID == recipe.id ? l.t("Running", "运行中") : l.t("Run", "运行"))
                         }
                     }
                     .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
@@ -282,7 +285,8 @@ private struct CleanupResultSheet: View {
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
-        let logText = buildLogText()
+        let l = appState.l10n
+        let logText = buildLogText(l: l)
 
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .center) {
@@ -291,16 +295,19 @@ private struct CleanupResultSheet: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(result.exitCode == 0 ? t.fg : t.crit)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(result.recipe.name) · \(result.exitCode == 0 ? "Completed" : "Failed")")
+                        Text("\(result.recipe.name) · \(result.exitCode == 0 ? l.t("Completed", "已完成") : l.t("Failed", "失败"))")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(t.fg)
-                        Text("Exit \(result.exitCode) · Took \(String(format: "%.1fs", result.durationSeconds))")
+                        Text(l.t(
+                            "Exit \(result.exitCode) · Took \(String(format: "%.1fs", result.durationSeconds))",
+                            "退出码 \(result.exitCode) · 耗时 \(String(format: "%.1f", result.durationSeconds)) 秒"
+                        ))
                             .font(.system(size: 11))
                             .foregroundStyle(t.dim)
                     }
                 }
                 Spacer()
-                Text("FREED \(appState.formatSignedDelta(result.freedBytes))")
+                Text(l.t("FREED \(appState.formatSignedDelta(result.freedBytes))", "已释放 \(appState.formatSignedDelta(result.freedBytes))"))
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(t.dim)
                     .padding(.horizontal, 8)
@@ -325,19 +332,19 @@ private struct CleanupResultSheet: View {
 
             HStack {
                 if let snap = appState.snapshot {
-                    Text("Hard Available: \(appState.formatCompact(snap.hardAvailableBytes))")
+                    Text(l.t("Hard Available: \(appState.formatCompact(snap.hardAvailableBytes))", "真实可用：\(appState.formatCompact(snap.hardAvailableBytes))"))
                         .font(.system(size: 11))
                         .foregroundStyle(t.dim)
                 }
                 Spacer()
                 HStack(spacing: 8) {
-                    Button("Copy Log") {
+                    Button(l.t("Copy Log", "复制日志")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(logText, forType: .string)
                     }
                     .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
 
-                    Button("Done") {
+                    Button(l.t("Done", "完成")) {
                         onDismiss()
                     }
                     .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
@@ -349,13 +356,13 @@ private struct CleanupResultSheet: View {
         .background(t.win)
     }
 
-    private func buildLogText() -> String {
+    private func buildLogText(l: L10n) -> String {
         var parts = ["$ \(result.recipe.command)"]
         let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         let err = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         if !out.isEmpty { parts.append(out) }
         if !err.isEmpty { parts.append("[stderr]\n\(err)") }
-        if out.isEmpty && err.isEmpty { parts.append("(no output)") }
+        if out.isEmpty && err.isEmpty { parts.append(l.t("(no output)", "（无输出）")) }
         return parts.joined(separator: "\n")
     }
 }
@@ -430,6 +437,7 @@ private struct PlaybookEditorDraft: Identifiable {
 
 private struct PlaybookEditorSheet: View {
     @Environment(\.colorScheme) private var colorScheme
+    let l10n: L10n
     @State var draft: PlaybookEditorDraft
     let onSave: (CleanupRecipe) -> Void
     let onDelete: (() -> Void)?
@@ -442,21 +450,22 @@ private struct PlaybookEditorSheet: View {
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
+        let l = l10n
 
         VStack(alignment: .leading, spacing: 13) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(draft.isNew ? "New Custom Playbook" : "Edit Playbook")
+                Text(draft.isNew ? l.t("New Custom Playbook", "新建自定义方案") : l.t("Edit Playbook", "编辑方案"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(t.fg)
-                Text("Writes directly to ~/.config/diskhound/recipes.toml")
+                Text(l.t("Writes directly to ~/.config/diskhound/recipes.toml", "直接写入 ~/.config/diskhound/recipes.toml"))
                     .font(.system(size: 11))
                     .foregroundStyle(t.dim)
             }
 
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
-                    KickerText("Playbook Name")
-                    TextField("e.g. pnpm Store Prune", text: $draft.name)
+                    KickerText(l.t("Playbook Name", "方案名称"))
+                    TextField(l.t("e.g. pnpm Store Prune", "例如：pnpm 缓存清理"), text: $draft.name)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .padding(.horizontal, 9)
@@ -466,19 +475,19 @@ private struct PlaybookEditorSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    KickerText("Risk Level")
+                    KickerText(l.t("Risk Level", "风险等级"))
                     VercelSegmentedControl(
                         items: CleanupRisk.allCases,
                         selection: $draft.risk,
-                        title: { $0.rawValue.capitalized },
+                        title: { l.risk($0) },
                         compact: true
                     )
                 }
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                KickerText("Description")
-                TextField("Short explanation of what gets cleaned", text: $draft.description)
+                KickerText(l.t("Description", "描述"))
+                TextField(l.t("Short explanation of what gets cleaned", "简要说明清理内容"), text: $draft.description)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .padding(.horizontal, 9)
@@ -488,8 +497,8 @@ private struct PlaybookEditorSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                KickerText("Cleanup Command")
-                TextField("e.g. pnpm store prune", text: $draft.command)
+                KickerText(l.t("Cleanup Command", "清理命令"))
+                TextField(l.t("e.g. pnpm store prune", "例如：pnpm store prune"), text: $draft.command)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5, design: .monospaced))
                     .padding(.horizontal, 9)
@@ -499,8 +508,8 @@ private struct PlaybookEditorSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                KickerText("Target Paths for Size Estimate (optional, comma-separated)")
-                TextField("e.g. ~/Library/pnpm/store", text: $draft.targetPathsText)
+                KickerText(l.t("Target Paths for Size Estimate (optional, comma-separated)", "用于估算大小的目标路径（可选，逗号分隔）"))
+                TextField(l.t("e.g. ~/Library/pnpm/store", "例如：~/Library/pnpm/store"), text: $draft.targetPathsText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5, design: .monospaced))
                     .padding(.horizontal, 9)
@@ -517,7 +526,7 @@ private struct PlaybookEditorSheet: View {
                         HStack(spacing: 4) {
                             Image(systemName: "trash")
                                 .font(.system(size: 10.5))
-                            Text("Delete")
+                            Text(l.t("Delete", "删除"))
                         }
                     }
                     .buttonStyle(VercelButtonStyle(variant: .destructive, compact: true))
@@ -526,7 +535,7 @@ private struct PlaybookEditorSheet: View {
                 Spacer()
 
                 HStack(spacing: 8) {
-                    Button("Cancel") {
+                    Button(l.t("Cancel", "取消")) {
                         onCancel()
                     }
                     .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
@@ -537,7 +546,7 @@ private struct PlaybookEditorSheet: View {
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text("Save Playbook")
+                            Text(l.t("Save Playbook", "保存方案"))
                         }
                     }
                     .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
@@ -559,6 +568,7 @@ extension CleanupRisk: Identifiable {
 private struct RiskBadge: View {
     @Environment(\.colorScheme) private var colorScheme
     let risk: CleanupRisk
+    let l10n: L10n
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
@@ -577,7 +587,7 @@ private struct RiskBadge: View {
             }
         }()
 
-        Text(risk.rawValue.uppercased())
+        Text(l10n.riskBadge(risk))
             .font(.system(size: 9.5, weight: .semibold))
             .tracking(0.4)
             .foregroundStyle(fg)
