@@ -10,7 +10,6 @@ struct CleanupsView: View {
     @State private var expanded: Set<String> = []
     @State private var hovered: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var editingRecipe: PlaybookEditorDraft?
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
@@ -58,7 +57,7 @@ struct CleanupsView: View {
                     .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
 
                     Button {
-                        editingRecipe = PlaybookEditorDraft.newDraft()
+                        appState.editingRecipe = PlaybookEditorDraft.newDraft()
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "plus")
@@ -121,20 +120,20 @@ struct CleanupsView: View {
         } message: { recipe in
             Text(l.t("This will execute:\n\(recipe.command)", "将执行以下命令：\n\(recipe.command)"))
         }
-        .sheet(item: $editingRecipe) { draft in
+        .sheet(item: $appState.editingRecipe) { draft in
             PlaybookEditorSheet(
                 l10n: l,
                 draft: draft,
                 onSave: { recipe in
                     appState.saveRecipe(recipe)
-                    editingRecipe = nil
+                    appState.editingRecipe = nil
                 },
                 onDelete: draft.isNew ? nil : {
                     appState.deleteRecipe(id: draft.id)
-                    editingRecipe = nil
+                    appState.editingRecipe = nil
                 },
                 onCancel: {
-                    editingRecipe = nil
+                    appState.editingRecipe = nil
                 }
             )
         }
@@ -195,7 +194,7 @@ struct CleanupsView: View {
                 .font(.system(size: 11, weight: .medium)).monospacedDigit()
                 .foregroundStyle(t.dim).fixedSize()
 
-                Button { editingRecipe = PlaybookEditorDraft(recipe: recipe) } label: {
+                Button { appState.editingRecipe = PlaybookEditorDraft(recipe: recipe) } label: {
                     Image(systemName: "pencil")
                 }
                 .buttonStyle(VercelButtonStyle(iconOnly: true))

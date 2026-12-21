@@ -5,7 +5,6 @@ import DiskhoundCore
 enum MainTab: String, CaseIterable, Identifiable {
     case home = "Home"
     case cleanups = "Cleanups"
-    case settings = "Settings"
 
     var id: String { rawValue }
 }
@@ -69,7 +68,13 @@ struct DiskhoundApp: App {
                 }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 760, height: 540)
+        .defaultSize(width: 900, height: 610)
+        .commands { DiskhoundCommands(appState: appState) }
+
+        Settings {
+            SettingsView(appState: appState)
+                .frame(minWidth: 720, idealWidth: 780, minHeight: 510, idealHeight: 550)
+        }
     }
 
     private func openDashboard() {
@@ -247,6 +252,13 @@ struct MenuBarPopoverView: View {
                     }
                     .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
 
+                    SettingsLink {
+                        Image(systemName: "gearshape")
+                    }
+                    .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true, iconOnly: true))
+                    .help(l.t("Settings…", "设置…"))
+                    .keyboardShortcut(",", modifiers: .command)
+
                     Button {
                         NSApp.terminate(nil)
                     } label: {
@@ -271,7 +283,6 @@ struct DashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var appState: AppState
-    @State private var selectedTab: MainTab = .home
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
@@ -283,7 +294,7 @@ struct DashboardView: View {
                 // Center segmented tabs
                 VercelSegmentedControl(
                     items: MainTab.allCases,
-                    selection: $selectedTab,
+                    selection: $appState.selectedTab,
                     title: { l.tab($0) },
                     compact: false
                 )
@@ -326,16 +337,14 @@ struct DashboardView: View {
 
             // Active Tab Content
             Group {
-                switch selectedTab {
+                switch appState.selectedTab {
                 case .home:
                     OverviewView(appState: appState)
                 case .cleanups:
                     CleanupsView(appState: appState)
-                case .settings:
-                    SettingsView(appState: appState)
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: selectedTab)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: appState.selectedTab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(t.win)
         }
