@@ -19,7 +19,7 @@ public struct DirectorySample: Sendable, Codable, Equatable, Identifiable {
         self.path = path
         self.sizeBytes = sizeBytes
         self.status = status ?? (exists ? .available : .failed)
-        self.exists = self.status == .available
+        self.exists = self.status == .available || self.status == .partial
     }
 }
 
@@ -40,7 +40,7 @@ public struct DirectoryDelta: Sendable, Codable, Equatable, Identifiable {
         self.hasBaseline = hasBaseline
         self.delta24hBytes = delta24hBytes
         self.status = status ?? (exists ? .available : .failed)
-        self.exists = self.status == .available
+        self.exists = self.status == .available || self.status == .partial
     }
 }
 
@@ -82,7 +82,7 @@ public enum DirectoryScanner {
             process.waitUntilExit()
             let first = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace).first
             guard let first, let kb = Int64(first), kb >= 0, kb <= Int64.max / 1024 else { return (0, .failed) }
-            guard process.terminationStatus == 0 else { return (0, .partial) }
+            guard process.terminationStatus == 0 else { return (kb * 1024, .partial) }
             return (kb * 1024, .available)
         } catch { return (0, .failed) }
     }

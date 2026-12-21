@@ -24,7 +24,11 @@ final class MonitoringTests: XCTestCase {
             return try XCTUnwrap(store.fetchDirectoryDeltas().first)
         }
         XCTAssertEqual(try record(-90, 50).delta24hBytes, 10)
-        XCTAssertEqual(try record(-70, 0, .partial).status, .partial)
+        let partial = try record(-70, 80, .partial)
+        XCTAssertEqual(partial.status, .partial)
+        XCTAssertTrue(partial.exists)
+        XCTAssertEqual(partial.currentBytes, 80)
+        XCTAssertFalse(partial.hasBaseline)
         XCTAssertFalse(try record(-50, 200).hasBaseline)
         XCTAssertEqual(try record(-20, 190).delta24hBytes, -10)
         XCTAssertEqual(try record(-10, 0, .denied).delta24hBytes, 0)
