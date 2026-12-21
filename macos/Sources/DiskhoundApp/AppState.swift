@@ -246,6 +246,13 @@ final class AppState {
     }
 
     func startMonitoring() {
+        wakeTask?.cancel()
+        wakeTask = Task { [weak self] in
+            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification).map({ _ in () }) {
+                guard !Task.isCancelled else { break }
+                await self?.scanNow(forceDirectories: false)
+            }
+        }
         monitorTask?.cancel()
         monitorTask = Task { [weak self] in
             guard let self else { return }
@@ -260,10 +267,24 @@ final class AppState {
         }
     }
 
+    private var pendingScan = false
+    private var wakeTask: Task<Void, Never>?
+
     func scanNow(forceDirectories: Bool = true) async {
+        if isScanning {
+            pendingScan = pendingScan || forceDirectories
+            return
+        }
+        repeat {
+            pendingScan = false
+            await sample(forceDirectories: forceDirectories || isScanning)
+        } while pendingScan
+        isScanning = false
+    }
+
+    private func sample(forceDirectories: Bool) async {
         guard let service else { return }
         isScanning = true
-        defer { isScanning = false }
 
         do {
             let notifier = Self.makeLocalNotifier()

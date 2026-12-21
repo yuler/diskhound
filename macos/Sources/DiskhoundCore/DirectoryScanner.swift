@@ -1,5 +1,9 @@
 import Foundation
 
+public enum ScanStatus: String, Sendable, Codable {
+    case available, missing, denied, partial, failed
+}
+
 public struct DirectorySample: Sendable, Codable, Equatable, Identifiable {
     public var id: String { label + "::" + path }
     public let timestamp: Date
@@ -7,13 +11,15 @@ public struct DirectorySample: Sendable, Codable, Equatable, Identifiable {
     public let path: String
     public let sizeBytes: Int64
     public let exists: Bool
+    public let status: ScanStatus
 
-    public init(timestamp: Date = Date(), label: String, path: String, sizeBytes: Int64, exists: Bool) {
+    public init(timestamp: Date = Date(), label: String, path: String, sizeBytes: Int64, exists: Bool, status: ScanStatus? = nil) {
         self.timestamp = timestamp
         self.label = label
         self.path = path
         self.sizeBytes = sizeBytes
-        self.exists = exists
+        self.status = status ?? (exists ? .available : .failed)
+        self.exists = self.status == .available || self.status == .partial
     }
 }
 
@@ -22,15 +28,19 @@ public struct DirectoryDelta: Sendable, Codable, Equatable, Identifiable {
     public let label: String
     public let path: String
     public let currentBytes: Int64
+    public let hasBaseline: Bool
     public let delta24hBytes: Int64
     public let exists: Bool
+    public let status: ScanStatus
 
-    public init(label: String, path: String, currentBytes: Int64, delta24hBytes: Int64, exists: Bool) {
+    public init(label: String, path: String, currentBytes: Int64, delta24hBytes: Int64, hasBaseline: Bool = true, exists: Bool, status: ScanStatus? = nil) {
         self.label = label
         self.path = path
         self.currentBytes = currentBytes
+        self.hasBaseline = hasBaseline
         self.delta24hBytes = delta24hBytes
-        self.exists = exists
+        self.status = status ?? (exists ? .available : .failed)
+        self.exists = self.status == .available || self.status == .partial
     }
 }
 
@@ -39,31 +49,25 @@ public enum DirectoryScanner {
     public static func scan(entries: [WatchedDirectory], timestamp: Date = Date()) -> [DirectorySample] {
         entries.map { entry in
             let expanded = DiskhoundPaths.expandTilde(entry.path)
-            guard FileManager.default.fileExists(atPath: expanded) else {
-                return DirectorySample(
-                    timestamp: timestamp,
-                    label: entry.label,
-                    path: entry.path,
-                    sizeBytes: 0,
-                    exists: false
-                )
-            }
-            let bytes = measuredBytes(atPath: expanded)
-            return DirectorySample(
-                timestamp: timestamp,
-                label: entry.label,
-                path: entry.path,
-                sizeBytes: bytes ?? 0,
-                exists: bytes != nil
-            )
+            let (bytes, status) = measurement(atPath: expanded)
+            return DirectorySample(timestamp: timestamp, label: entry.label, path: entry.path,
+                                   sizeBytes: bytes, exists: status == .available, status: status)
         }
     }
 
     public static func measureDirectoryBytes(atPath path: String) -> Int64 {
-        measuredBytes(atPath: path) ?? 0
+        measurement(atPath: path).0
     }
 
-    private static func measuredBytes(atPath path: String) -> Int64? {
+    public static func measurement(atPath path: String) -> (Int64, ScanStatus) {
+        guard path.hasPrefix("/") else { return (0, .failed) }
+        if access(path, R_OK) != 0 {
+            switch errno {
+            case ENOENT, ENOTDIR: return (0, .missing)
+            case EACCES, EPERM: return (0, .denied)
+            default: return (0, .failed)
+            }
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/du")
         process.arguments = ["-sk", path]
@@ -76,23 +80,26 @@ public enum DirectoryScanner {
             try process.run()
             let data = stdout.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            if path.hasSuffix("/.Trash"), process.terminationStatus != 0 { return nil }
-            guard let output = String(data: data, encoding: .utf8) else { return nil }
-            let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let firstToken = trimmed.split(whereSeparator: { $0 == "\t" || $0 == " " }).first,
-               let kb = Int64(firstToken) {
-                return kb * 1024
+            let first = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace).first
+            guard let first, let kb = Int64(first), kb >= 0, kb <= Int64.max / 1024 else { return (0, .failed) }
+            guard process.terminationStatus == 0 else { return (kb * 1024, .partial) }
+            return (kb * 1024, .available)
+        } catch { return (0, .failed) }
+    }
+
+    public static func distinctRoots(_ paths: [String]) -> [String] {
+        let normalized = paths.map { URL(fileURLWithPath: DiskhoundPaths.expandTilde($0)).standardizedFileURL.path }
+        return normalized.sorted().reduce(into: [String]()) { roots, path in
+            if !roots.contains(where: { $0 == path || $0 == "/" || path.hasPrefix($0 + "/") }) {
+                roots.append(path)
             }
-        } catch {
-            return nil
         }
-        return nil
     }
 
     /// Sums the current disk usage across multiple paths (for estimating cleanup recipe savings).
     public static func estimatePathsBytes(_ paths: [String]) -> Int64 {
         var total: Int64 = 0
-        for rawPath in paths {
+        for rawPath in distinctRoots(paths) {
             let expanded = DiskhoundPaths.expandTilde(rawPath)
             guard FileManager.default.fileExists(atPath: expanded) else { continue }
             total += measureDirectoryBytes(atPath: expanded)

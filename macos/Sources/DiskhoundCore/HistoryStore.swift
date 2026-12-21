@@ -74,6 +74,9 @@ public final class HistoryStore: @unchecked Sendable {
     }
 
     private func migrate() throws {
+        try execute("BEGIN IMMEDIATE")
+        var committed = false
+        defer { if !committed { try? execute("ROLLBACK") } }
         try execute("""
         CREATE TABLE IF NOT EXISTS disk_samples (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,6 +112,12 @@ public final class HistoryStore: @unchecked Sendable {
         );
         CREATE INDEX IF NOT EXISTS idx_alert_events_ts ON alert_events(timestamp);
         """)
+        var check: OpaquePointer?
+        let hasStatus = sqlite3_prepare_v2(db, "SELECT status FROM dir_samples LIMIT 0", -1, &check, nil) == SQLITE_OK
+        sqlite3_finalize(check)
+        if !hasStatus { try execute("ALTER TABLE dir_samples ADD COLUMN status TEXT") }
+        try execute("COMMIT")
+        committed = true
     }
 
     private func execute(_ sql: String) throws {
@@ -154,8 +163,8 @@ public final class HistoryStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let sql = """
-        INSERT INTO dir_samples (timestamp, label, path, size_bytes, exists_flag)
-        VALUES (?, ?, ?, ?, ?);
+        INSERT INTO dir_samples (timestamp, label, path, size_bytes, exists_flag, status)
+        VALUES (?, ?, ?, ?, ?, ?);
         """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -170,6 +179,7 @@ public final class HistoryStore: @unchecked Sendable {
             sqlite3_bind_text(stmt, 3, sample.path, -1, SQLITE_TRANSIENT)
             sqlite3_bind_int64(stmt, 4, sample.sizeBytes)
             sqlite3_bind_int(stmt, 5, sample.exists ? 1 : 0)
+            sqlite3_bind_text(stmt, 6, sample.status.rawValue, -1, SQLITE_TRANSIENT)
 
             guard sqlite3_step(stmt) == SQLITE_DONE else {
                 throw HistoryStoreError.executeFailed(lastErrorMessage())
@@ -271,15 +281,15 @@ public final class HistoryStore: @unchecked Sendable {
     }
 
     /// Computes each watched directory's latest recorded size and its growth over the given lookback window.
-    public func fetchDirectoryDeltas(lookbackHours: Double = 24.0) throws -> [DirectoryDelta] {
+    public func fetchDirectoryDeltas(lookbackHours: Double = 24.0, until end: Date = Date()) throws -> [DirectoryDelta] {
         lock.lock()
         defer { lock.unlock() }
-        let cutoff = Date().addingTimeInterval(-lookbackHours * 3600.0).timeIntervalSince1970
+        let cutoff = end.addingTimeInterval(-lookbackHours * 3600.0).timeIntervalSince1970
         let sql = """
-        SELECT label, path, size_bytes, exists_flag, timestamp
+        SELECT label, path, size_bytes, exists_flag, status
         FROM dir_samples
-        WHERE timestamp >= ?
-        ORDER BY timestamp ASC;
+        WHERE timestamp >= ? AND timestamp <= ?
+        ORDER BY timestamp ASC, id ASC;
         """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -288,12 +298,14 @@ public final class HistoryStore: @unchecked Sendable {
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_double(stmt, 1, cutoff)
 
+        sqlite3_bind_double(stmt, 2, end.timeIntervalSince1970)
         struct Bucket {
             var label: String
             var path: String
             var firstBytes: Int64
             var latestBytes: Int64
-            var latestExists: Bool
+            var status: ScanStatus
+            var count: Int
         }
         var buckets: [String: Bucket] = [:]
         while sqlite3_step(stmt) == SQLITE_ROW {
@@ -301,20 +313,20 @@ public final class HistoryStore: @unchecked Sendable {
             let path = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
             let size = sqlite3_column_int64(stmt, 2)
             let exists = sqlite3_column_int(stmt, 3) != 0
-            if var b = buckets[path] {
-                b.label = label
-                b.latestBytes = size
-                b.latestExists = exists
-                buckets[path] = b
+            let status = sqlite3_column_text(stmt, 4).flatMap { ScanStatus(rawValue: String(cString: $0)) }
+                ?? (exists ? .available : .failed)
+            var b = buckets[path] ?? Bucket(label: label, path: path, firstBytes: size,
+                                             latestBytes: size, status: status, count: 0)
+            b.label = label
+            b.status = status
+            b.latestBytes = size
+            if status == .available {
+                if b.count == 0 { b.firstBytes = size }
+                b.count += 1
             } else {
-                buckets[path] = Bucket(
-                    label: label,
-                    path: path,
-                    firstBytes: size,
-                    latestBytes: size,
-                    latestExists: exists
-                )
+                b.count = 0
             }
+            buckets[path] = b
         }
 
         return buckets.values
@@ -323,8 +335,9 @@ public final class HistoryStore: @unchecked Sendable {
                     label: $0.label,
                     path: $0.path,
                     currentBytes: $0.latestBytes,
-                    delta24hBytes: $0.latestBytes - $0.firstBytes,
-                    exists: $0.latestExists
+                    delta24hBytes: $0.count >= 2 ? $0.latestBytes - $0.firstBytes : 0,
+                    hasBaseline: $0.count >= 2,
+                    exists: $0.status == .available, status: $0.status
                 )
             }
             .sorted { lhs, rhs in

@@ -330,14 +330,14 @@ struct OverviewView: View {
                                 Spacer()
                                 if !dir.exists {
                                     Text(l.t("Unavailable", "无法访问")).font(.caption).foregroundStyle(t.dim)
-                                        .help(l.t("Check Full Disk Access in System Settings", "请检查系统设置中的完全磁盘访问权限"))
+                                        .help(l.scanStatus(dir.status))
                                 } else {
                                     Text(appState.formatHuman(dir.currentBytes))
                                         .font(.system(size: 11.5, design: .monospaced))
                                         .monospacedDigit()
                                         .foregroundStyle(t.fg)
                                     DeltaTagView(
-                                        text: appState.formatSignedDelta(dir.delta24hBytes),
+                                        text: dir.hasBaseline ? appState.formatSignedDelta(dir.delta24hBytes) : "—",
                                         isGrowing: dir.delta24hBytes > 0
                                     )
                                 }

@@ -47,3 +47,15 @@ struct L10n: Sendable {
         isChinese ? self.risk(risk) : risk.rawValue.uppercased()
     }
 }
+
+extension L10n {
+    func scanStatus(_ status: ScanStatus) -> String {
+        switch status {
+        case .available: t("Available", "正常")
+        case .missing: t("Path missing", "路径不存在")
+        case .denied: t("Permission denied", "权限不足")
+        case .partial: t("Partial scan", "扫描不完整")
+        case .failed: t("Scan failed", "扫描失败")
+        }
+    }
+}
