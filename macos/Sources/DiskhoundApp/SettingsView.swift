@@ -4,6 +4,7 @@ import DiskhoundCore
 
 private enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
+    case shortcuts
     case monitoring = "Monitoring"
     case directories = "Directories"
     case alerts = "Alerts"
@@ -15,6 +16,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .general: return "sun.max"
+        case .shortcuts: return "keyboard"
         case .monitoring: return "slider.horizontal.3"
         case .directories: return "folder"
         case .alerts: return "bell"
@@ -27,6 +29,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     func title(_ l: L10n) -> String {
         switch self {
         case .general: return l.t("General", "通用")
+        case .shortcuts: return l.t("Shortcuts", "快捷键")
         case .monitoring: return l.t("Monitoring", "监控")
         case .directories: return l.t("Directories", "目录")
         case .alerts: return l.t("Alerts", "告警")
@@ -75,7 +78,7 @@ struct SettingsView: View {
     private func sidebar(_ t: ThemeTokens) -> some View {
         let l = appState.l10n
         return VStack(alignment: .leading, spacing: 14) {
-            sidebarGroup(l.t("App", "应用"), items: [.general, .updates, .about], t: t)
+            sidebarGroup(l.t("App", "应用"), items: [.general, .shortcuts, .updates, .about], t: t)
             sidebarGroup("Diskhound", items: [.monitoring, .directories, .alerts, .config], t: t)
 
             Spacer()
@@ -138,6 +141,9 @@ struct SettingsView: View {
                 switch selectedSection {
                 case .general:
                     generalSection(t)
+                case .shortcuts:
+                    // See SettingsShortcuts.swift for the shortcut reference.
+                    shortcutsSection(t)
                 case .monitoring:
                     monitoringSection(t)
                 case .directories:
