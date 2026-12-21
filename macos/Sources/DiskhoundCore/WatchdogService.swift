@@ -18,6 +18,7 @@ public final class WatchdogService: @unchecked Sendable {
     private let lock = NSLock()
     private var lastDirectoryScanTime: Date?
     private var lastHardAvailableBytes: Int64?
+    private var lastSpike: Date?
     private var lastPruneTime: Date?
 
     public init(paths: DiskhoundPaths = .default) throws {
@@ -155,6 +156,12 @@ public final class WatchdogService: @unchecked Sendable {
         if let prev = lastHardAvailableBytes {
             let dropBytes = prev - snapshot.hardAvailableBytes
             if dropBytes >= Int64(config.suddenDropMB) * 1_048_576 {
+                if snapshot.timestamp.timeIntervalSince(lastSpike ?? .distantPast) >= Double(config.cooldownMinutes) * 60 {
+                    lastSpike = snapshot.timestamp
+                    try? historyStore.recordAlertEvent(AlertRecord(timestamp: snapshot.timestamp,
+                        level: "spike", title: snapshot.volumePath, body: ByteFormatting.signedDelta(-dropBytes),
+                        delivered: true, errorMessage: nil))
+                }
                 lastDirectoryScanTime = snapshot.timestamp
                 return true
             }

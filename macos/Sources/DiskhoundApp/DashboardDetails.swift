@@ -13,20 +13,3 @@ extension AppState {
         return l.t("Review monitored directories", "查看监控目录")
     }
 }
-
-struct ActivityView: View {
-    @Bindable var appState: AppState
-    var body: some View {
-        List(appState.recentAlerts, id: \.id) { alert in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(alert.title).bold()
-                Text(alert.body).foregroundStyle(.secondary)
-                Text(alert.timestamp.formatted()).font(.caption)
-            }.padding(.vertical, 5)
-        }.overlay {
-            if appState.recentAlerts.isEmpty {
-                ContentUnavailableView(appState.l10n.t("No events yet", "暂无活动"), systemImage: "clock")
-            }
-        }
-    }
-}

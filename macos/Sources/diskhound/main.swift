@@ -120,13 +120,14 @@ struct DiskhoundCLI {
             print("Running [\(recipe.id)] \(recipe.name)...")
             print("  Command: \(recipe.command)")
             let res = CleanupExecutor.run(recipe: recipe, volumePath: config.volumePath)
+            try? service.historyStore.recordCleanup(res)
             if !res.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 print(res.stdout)
             }
             if !res.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 fputs(res.stderr + "\n", stderr)
             }
-            print("Done (exit \(res.exitCode), \(String(format: "%.1fs", res.durationSeconds))) — freed \(ByteFormatting.signedDelta(res.freedBytes))")
+            print("Done (exit \(res.exitCode), \(String(format: "%.1fs", res.durationSeconds))) — volume change \(ByteFormatting.signedDelta(res.freedBytes))")
             return
         }
 
