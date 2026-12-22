@@ -364,8 +364,15 @@ final class AppState {
             notificationAuthStatus = .notDetermined
             return
         }
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notificationAuthStatus = settings.authorizationStatus
+        notificationAuthStatus = await Self.currentNotificationAuthorizationStatus()
+    }
+
+    private nonisolated static func currentNotificationAuthorizationStatus() async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
+        }
     }
 
     func openNotificationSettings() {
