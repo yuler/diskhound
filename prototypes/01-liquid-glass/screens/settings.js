@@ -1,165 +1,66 @@
-/* Row 04: Settings — standard left-right sidebar layout (04a General, 04b Monitoring) */
-(function () {
-  const { icon, pin, windowShell } = window.DH
+const panels = {
+  general:['通用','sparkle'],monitor:['监控','sliders'],dirs:['目录','folder'],
+  alerts:['告警','bell'],config:['配置','file']
+}
+function option(label,k) {
+  return pair(label,`<button class="toggle" role="switch" aria-label="${label}" aria-checked="${state[k]}" data-act-dh="toggle:${k}"></button>`)
+}
+function amount(label,k,values,unit) {
+  return pair(label,`<select aria-label="${label}" data-key="${k}">${values.map(v=>
+    `<option value="${v}" ${state[k]===v?'selected':''}>${v} ${unit}</option>`).join('')}</select>`)
+}
+function choice(label,k,items) {
+  return pair(label,`<select aria-label="${label}" data-key="${k}">${items.map((v,i)=>
+    `<option value="${i}" ${state[k]===i?'selected':''}>${v}</option>`).join('')}</select>`)
+}
+const forms = {
+  general:()=>option('登录时启动','login')+option('菜单栏显示可用空间','metric')+
+    option('程序坞显示图标','dock')+choice('容量单位','binary',['GB (1000)','GiB (1024)'])+
+    choice('界面语言','english',['简体中文','English']),
+  monitor:()=>amount('警告阈值','warn',[10,15,20],'GB')+amount('严重阈值','critical',[2,3,5],'GB')+
+    amount('容量采样','sample',[30,60,120],'秒')+amount('目录扫描','interval',[5,10,30],'分钟')+
+    amount('趋势保留','retention',[30,60,90],'天'),
+  dirs:(blocked)=>state.dirs.map(({name,path})=>
+    pair(`${name}<small class="dir-path">${path}</small>`,blocked && name==='桌面'
+      ? `<span class="auth">未授权　${btn('grant','重新授权')}</span>`
+      : btn('remove','移除','bare'))).join('')+
+    pair(btn('add',icon('plus')+'添加目录','bare'),blocked?'3 个监控中':'4 个目录'),
+  alerts:()=>option('低于阈值时通知我','notify')+pair('通知渠道','macOS 本地通知')+
+    amount('通知冷却时间','cooldown',[15,30,60],'分钟'),
+  config:()=>pair('监控配置','config.toml')+pair('自定义清理方案','recipes.toml')+
+    pair('配置位置','<span class="code">~/.config/diskhound/</span>')
+}
+function settings(panel,blocked=false,overlay='') {
+  return shell('settings',`<div class="settings"><aside>
+    ${Object.entries(panels).map(([key,[label,ico]],i)=>
+      (i===0?'<p>应用</p>':i===1?btn('shortcuts',icon('file')+'快捷键')+'<p>Diskhound</p>':'')+
+      btn('panel:'+key,icon(ico)+label,key===panel?'current':'')).join('')}
+    </aside><article><h2>${panels[panel][0]}${pin(1,'设置集中在小窗内，切换时尺寸不变')}</h2>
+    <section>${forms[panel](blocked)}</section>
+    <p>${{general:'快捷键仅在 Diskhound 位于前台时生效。',monitor:'容量和目录分别定时采样。',dirs:'主页和菜单栏显示过去 24 小时增长最多的三个目录。',
+      alerts:'在监控页调整警告和严重阈值。',config:'自定义方案仍可在配置文件中维护。'}[panel]}</p>
+    </article></div>${overlay}`)
+}
+for (const key of Object.keys(panels)) SCREENS[key]=()=>settings(key)
 
-  function sidebar(activeId) {
-    const groups = [
-      {
-        label: 'App',
-        items: [
-          { id: 'general', label: 'General', ico: 'sparkle' },
-        ],
-      },
-      {
-        label: 'Diskhound',
-        items: [
-          { id: 'monitoring', label: 'Monitoring', ico: 'sliders' },
-          { id: 'directories', label: 'Directories', ico: 'folder' },
-          { id: 'alerts', label: 'Alerts', ico: 'bell' },
-          { id: 'config', label: 'Config', ico: 'file' },
-        ],
-      },
-    ]
+SCREENS.skipped = () => settings('dirs',true)
 
-    return `
-      <aside class="settings-sidebar">
-        <div class="vstack" style="gap:14px;flex:1;">
-          ${groups.map(g => `
-            <div class="vstack" style="gap:2px;">
-              <div class="settings-group-label">${g.label}</div>
-              ${g.items.map(it => `
-                <div class="settings-nav-item ${activeId === it.id ? 'active' : ''}">
-                  ${icon(it.ico, 'ico ico-sm')}
-                  <span>${it.label}</span>
-                </div>`).join('')}
-            </div>`).join('')}
-        </div>
-        <div class="settings-sidebar-foot">
-          <span class="mono muted" style="font-size:10px;">config.toml · Auto-saved</span>
-        </div>
-      </aside>`
-  }
-
-  function generalPane() {
-    return `
-      <div class="settings-pane">
-        <div class="row-between">
-          <div>
-            <h2 style="font-size:16px;font-weight:600;">General</h2>
-            <div class="muted" style="font-size:11px;">Appearance, language, and macOS menu bar behavior.</div>
-          </div>
-          ${pin(1, '常规左右设置布局：左侧按 App / Diskhound 分组导航，右侧聚焦当前分组表单。', 'position:relative;top:0;left:0;', true)}
-        </div>
-
-        <div class="m-card" style="padding:12px 15px;">
-          <div class="kicker" style="margin-bottom:4px;">Appearance</div>
-          <div class="set-row">
-            <div>
-              <div style="font-weight:500;">Color Mode</div>
-              <div class="muted" style="font-size:10.5px;">Follow macOS appearance or lock light/dark</div>
-            </div>
-            <div class="seg" style="padding:2px;">
-              <span class="seg-item active" style="height:21px;padding:0 9px;font-size:11px;">System</span>
-              <span class="seg-item" style="height:21px;padding:0 9px;font-size:11px;">Light</span>
-              <span class="seg-item" style="height:21px;padding:0 9px;font-size:11px;">Dark</span>
-            </div>
-          </div>
-          <div class="set-row">
-            <div>
-              <div style="font-weight:500;">Theme Palette</div>
-              <div class="muted" style="font-size:10.5px;">Design token preset for surfaces &amp; accents</div>
-            </div>
-            <span class="select-pill">Linear · Graphite Indigo <span class="muted">▾</span></span>
-          </div>
-        </div>
-
-        <div class="m-card" style="padding:12px 15px;">
-          <div class="kicker" style="margin-bottom:4px;">Language &amp; Units</div>
-          <div class="set-row">
-            <div class="hstack" style="gap:7px;">
-              <span class="muted">${icon('globe', 'ico ico-sm')}</span>
-              <span>Interface Language</span>
-            </div>
-            <span class="select-pill">简体中文 <span class="muted">▾</span></span>
-          </div>
-          <div class="set-row">
-            <span>Disk Capacity Units</span>
-            <div class="seg" style="padding:2px;">
-              <span class="seg-item active" style="height:21px;padding:0 9px;font-size:11px;">GB (1000)</span>
-              <span class="seg-item" style="height:21px;padding:0 9px;font-size:11px;">GiB (1024)</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="m-card" style="padding:12px 15px;">
-          <div class="kicker" style="margin-bottom:4px;">System</div>
-          <div class="set-row">
-            <span>Launch Diskhound at Login</span>
-            <span class="toggle on"></span>
-          </div>
-          <div class="set-row">
-            <span>Show Remaining Space in Menu Bar</span>
-            <span class="toggle on"></span>
-          </div>
-        </div>
-      </div>`
-  }
-
-  function monitoringPane() {
-    return `
-      <div class="settings-pane">
-        <div class="row-between">
-          <div>
-            <h2 style="font-size:16px;font-weight:600;">Monitoring</h2>
-            <div class="muted" style="font-size:11px;">Headroom redlines, sampling cadence, and watched folders.</div>
-          </div>
-          ${pin(2, '业务配置归入 Diskhound 分组：阈值采样、监控目录与通知各自独立清晰。', 'position:relative;top:0;left:0;', true)}
-        </div>
-
-        <div class="m-card" style="padding:12px 15px;">
-          <div class="kicker" style="margin-bottom:4px;">Thresholds &amp; Sampling</div>
-          <div class="set-row">
-            <span>Warn / Crit Redline</span>
-            <div class="hstack"><span class="input-pill warn-fg">10 G</span><span class="input-pill crit-fg">5 G</span></div>
-          </div>
-          <div class="set-row">
-            <span>Sample / Directory Scan</span>
-            <div class="hstack"><span class="input-pill">60 s</span><span class="input-pill">600 s</span></div>
-          </div>
-          <div class="set-row">
-            <span>Cooldown / History Keep</span>
-            <div class="hstack"><span class="input-pill">30 m</span><span class="input-pill">90 d</span></div>
-          </div>
-        </div>
-
-        <div class="m-card" style="padding:12px 15px;">
-          <div class="row-between" style="margin-bottom:4px;">
-            <span class="kicker">Watched Directories</span>
-            <span class="m-btn sm">${icon('plus', 'ico ico-sm')}Add Folder</span>
-          </div>
-          <div class="set-row">
-            <div><strong>Runner Work</strong><div class="mono muted" style="font-size:10px;">~/actions-runner/_work</div></div>
-            <span class="muted">${icon('trash', 'ico ico-sm')}</span>
-          </div>
-          <div class="set-row">
-            <div><strong>Library Caches</strong><div class="mono muted" style="font-size:10px;">~/Library/Caches</div></div>
-            <span class="muted">${icon('trash', 'ico ico-sm')}</span>
-          </div>
-        </div>
-
-        <div class="row-between" style="margin-top:auto;">
-          <span class="mono muted" style="font-size:10.5px;">~/.config/diskhound/config.toml</span>
-          <div class="hstack" style="gap:7px;">
-            <span class="m-btn sm">${icon('folder', 'ico ico-sm')}Open Config</span>
-            <span class="m-btn sm primary">${icon('check', 'ico ico-sm')}Save</span>
-          </div>
-        </div>
-      </div>`
-  }
-
-  window.SCREENS['settings-general'] = () => windowShell('settings', `<div class="settings-shell">${sidebar('general')}${generalPane()}</div>`) +
-    `<div class="note cell-note-list">设置页（General）：左侧分组导航 + 右侧外观主题、语言与系统启动项。</div>`
-
-  window.SCREENS['settings-monitoring'] = () => windowShell('settings', `<div class="settings-shell">${sidebar('monitoring')}${monitoringPane()}</div>`) +
-    `<div class="note cell-note-list">设置页（Monitoring）：阈值红线、采样频率与监控目录配置，与 config.toml 双向同步。</div>`
-})()
+function shortcuts() {
+  const group = (title,rows) => `<div class="key-group">
+    <h3>${title}</h3>
+    ${rows.map(([label,keys])=>pair(label,`<kbd>${keys}</kbd>`)).join('')}
+  </div>`
+  return `<div class="sheet"><div class="key-sheet" role="dialog" aria-label="快捷键">
+    <div class="pair"><h2>快捷键</h2>${btn('close','完成')}</div>
+    <p>Diskhound 位于前台时可用</p>
+    <div class="key-columns">
+      ${group('导航与窗口',[
+        ['主页','⌘1'],['清理','⌘3'],['设置','⌘,'],['关闭窗口','⌘W']
+      ])}
+      ${group('常用操作',[
+        ['立即扫描','⌘R'],['复制磁盘摘要','⇧⌘C'],['新建清理方案','⌘N'],['Diskhound 帮助','⇧⌘/']
+      ])}
+    </div>
+  </div></div>`
+}
+SCREENS.shortcuts = () => settings('general',false,shortcuts())
