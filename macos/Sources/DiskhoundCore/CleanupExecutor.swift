@@ -36,17 +36,11 @@ public final class CleanupControl: Sendable {
 }
 
 public struct CleanupRunResult: Sendable {
-    public let recipe: CleanupRecipe
     public let exitCode: Int32
     public let stdout: String
     public let stderr: String
-    public let beforeHardAvailableBytes: Int64
-    public let afterHardAvailableBytes: Int64
     public let durationSeconds: Double
 
-    public var freedBytes: Int64 {
-        afterHardAvailableBytes - beforeHardAvailableBytes
-    }
 }
 
 public enum CleanupExecutor {
@@ -90,10 +84,9 @@ public enum CleanupExecutor {
         return result.joined(separator: ":")
     }
 
-    /// Runs a cleanup recipe command explicitly via `/bin/sh -c` and measures disk headroom before & after.
-    public static func run(recipe: CleanupRecipe, volumePath: String = "/", control: CleanupControl = CleanupControl()) -> CleanupRunResult {
+    /// Runs a cleanup recipe command explicitly via `/bin/sh -c`.
+    public static func run(recipe: CleanupRecipe, control: CleanupControl = CleanupControl()) -> CleanupRunResult {
         let start = Date()
-        let before = (try? DiskMetrics.sample(volumePath: volumePath).hardAvailableBytes) ?? 0
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -140,14 +133,10 @@ public enum CleanupExecutor {
             errStr = error.localizedDescription
         }
 
-        let after = (try? DiskMetrics.sample(volumePath: volumePath).hardAvailableBytes) ?? before
         return CleanupRunResult(
-            recipe: recipe,
             exitCode: exitCode,
             stdout: outStr,
             stderr: errStr,
-            beforeHardAvailableBytes: before,
-            afterHardAvailableBytes: after,
             durationSeconds: Date().timeIntervalSince(start)
         )
     }

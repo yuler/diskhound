@@ -30,9 +30,9 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                  untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
-        guard state?.running.isEmpty == false else { return false }
+        guard state?.running != nil else { return false }
         Task { @MainActor [weak self] in
-            while self?.state?.running.isEmpty == false {
+            while self?.state?.running != nil {
                 try? await Task.sleep(for: .seconds(1))
             }
             installHandler()
@@ -50,7 +50,7 @@ struct UpdateButton: View {
     }
     var body: some View {
         Button(appState.l10n.t("Check for Updates…", "检查更新…")) { updates.check() }
-            .disabled(!updates.canCheck || !appState.running.isEmpty)
+            .disabled(!updates.canCheck || appState.running != nil)
     }
 }
 
@@ -110,5 +110,17 @@ struct CLIInstaller: View {
             } catch { message = error.localizedDescription }
         }
         Text(message).font(.caption)
+    }
+}
+
+struct UpdateSheet: View {
+    let appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AboutSettings(appState: appState)
+            UpdateSettings(appState: appState)
+            Button(appState.l10n.t("Done", "完成")) { dismiss() }.keyboardShortcut(.cancelAction)
+        }.padding(20)
     }
 }

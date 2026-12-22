@@ -13,18 +13,9 @@ struct L10n: Sendable {
 
     func tab(_ tab: MainTab) -> String {
         switch tab {
-        case .home: return t("Overview", "概览")
-        case .explorer: return t("Explorer", "目录")
-        case .activity: return t("Activity", "活动")
-        case .cleanups: return t("Cleanups", "清理")
-        }
-    }
-
-    func appearance(_ mode: AppearanceMode) -> String {
-        switch mode {
-        case .system: return t("System", "跟随系统")
-        case .light: return t("Light", "浅色")
-        case .dark: return t("Dark", "深色")
+        case .home: return t("Home", "主页")
+        case .settings: return t("Settings", "设置")
+        case .cleanups: return t("Clean", "清理")
         }
     }
 
@@ -44,9 +35,6 @@ struct L10n: Sendable {
         }
     }
 
-    func riskBadge(_ risk: CleanupRisk) -> String {
-        isChinese ? self.risk(risk) : risk.rawValue.uppercased()
-    }
 }
 
 extension L10n {

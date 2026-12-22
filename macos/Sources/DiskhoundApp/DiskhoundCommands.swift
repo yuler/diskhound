@@ -17,26 +17,24 @@ struct DiskhoundCommands: Commands {
         CommandGroup(after: .appInfo) {
             UpdateButton(appState: appState)
         }
+        CommandGroup(replacing: .appSettings) {
+            Button(l.t("Settings…", "设置…")) { show(.settings) }.keyboardShortcut(",")
+            Button(l.t("Keyboard Shortcuts…", "快捷键…")) {
+                show(.settings)
+                appState.showShortcuts = true
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button(l.t("New Playbook…", "新建清理方案…")) {
                 show(.cleanups)
                 appState.editingRecipe = .newDraft()
             }
             .keyboardShortcut("n")
-            .disabled(appState.editingRecipe != nil)
+            .disabled(appState.editingRecipe != nil || appState.running != nil)
         }
         CommandGroup(after: .sidebar) {
-            ForEach(Array(MainTab.allCases.enumerated()), id: \.element.id) { index, tab in
-                Button(l.tab(tab)) { show(tab) }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
-            }
-            Button(l.t("Show Activity", "查看活动")) { show(.activity) }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
-            Button(l.t("Find Directory…", "查找目录…")) {
-                appState.requestSearch = true
-                appState.searchRequest += 1
-                show(.explorer)
-            }.keyboardShortcut("f")
+            Button(l.tab(.home)) { show(.home) }.keyboardShortcut("1")
+            Button(l.tab(.cleanups)) { show(.cleanups) }.keyboardShortcut("3")
             Divider()
             Button(l.t("Scan Now", "立即扫描")) {
                 Task { await appState.manualScan() }

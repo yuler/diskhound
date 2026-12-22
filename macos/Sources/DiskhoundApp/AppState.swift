@@ -7,7 +7,6 @@ import UserNotifications
 import DiskhoundCore
 
 public enum TrajectoryRange: String, CaseIterable, Identifiable {
-    case hour = "1h"
     case day = "24h"
     case week = "7d"
     case month = "30d"
@@ -15,26 +14,9 @@ public enum TrajectoryRange: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
     public var hours: Double {
         switch self {
-        case .hour: return 1
         case .day: return 24
         case .week: return 24 * 7
         case .month: return 24 * 30
-        }
-    }
-}
-
-public enum AppearanceMode: String, CaseIterable, Identifiable {
-    case system = "System"
-    case light = "Light"
-    case dark = "Dark"
-
-    public var id: String { rawValue }
-
-    public var nsAppearance: NSAppearance? {
-        switch self {
-        case .system: return nil
-        case .light: return NSAppearance(named: .aqua)
-        case .dark: return NSAppearance(named: .darkAqua)
         }
     }
 }
@@ -64,20 +46,17 @@ public enum InterfaceLanguage: String, CaseIterable, Identifiable, Sendable {
 @Observable
 final class AppState {
     let updates = AppUpdates()
-    var cleanupQuery = ""
-    var requestSearch = false
-    var searchRequest = 0
+    var access = DirectoryAccess()
+    var settingsSection: SettingsSection = .general
+    var showShortcuts = false
+    var showUpdates = false
     var selectedTab: MainTab = .home
     var editingRecipe: PlaybookEditorDraft?
     var snapshot: DiskSnapshot?
     var level: DiskAlertLevel = .ok
-    var rangeDeltas: [DirectoryDelta] = []
     var directoryDeltas: [DirectoryDelta] = []
     var historySamples: [DiskSnapshot] = []
-    var forecast: CapacityForecast?
-    var recentAlerts: [AlertRecord] = []
     var recipes: [CleanupRecipe] = []
-    var recipeEstimates: [String: Int64] = [:]
     var config: DiskhoundConfig = DiskhoundConfig()
     var selectedRange: TrajectoryRange = .day
     var isScanning: Bool = false
@@ -93,12 +72,6 @@ final class AppState {
     var launchAtLogin: Bool = false
 
     // Persisted UI preferences
-    var appearanceMode: AppearanceMode {
-        didSet {
-            UserDefaults.standard.set(appearanceMode.rawValue, forKey: "dh.appearanceMode")
-            applyAppearance()
-        }
-    }
     var capacityUnitMode: CapacityUnitMode {
         didSet { UserDefaults.standard.set(capacityUnitMode.rawValue, forKey: "dh.capacityUnitMode") }
     }
@@ -120,12 +93,8 @@ final class AppState {
     private(set) var service: WatchdogService?
     private var monitorTask: Task<Void, Never>?
     private var lastRenderedDockGauge: DiskGaugeState?
-    private static let builtInRecipeIDs: Set<String> = Set(CleanupRecipe.defaultRecipes.map(\.id))
-    private static let partialPruneRecipeIDs: Set<String> = ["pnpm-store-prune", "docker-prune", "old-user-logs"]
-
     init() {
         let defaults = UserDefaults.standard
-        self.appearanceMode = defaults.string(forKey: "dh.appearanceMode").flatMap(AppearanceMode.init) ?? .system
         self.capacityUnitMode = defaults.string(forKey: "dh.capacityUnitMode").flatMap(CapacityUnitMode.init) ?? .decimal
         self.interfaceLanguage = defaults.string(forKey: "dh.interfaceLanguage").flatMap(InterfaceLanguage.init) ?? InterfaceLanguage.systemDefault()
         if defaults.object(forKey: "dh.showSpaceInMenuBar") != nil {
@@ -140,7 +109,6 @@ final class AppState {
         }
 
         updates.state = self
-        applyAppearance()
         applyDockVisibility()
         updateDockIcon(force: true)
 
@@ -154,15 +122,6 @@ final class AppState {
             startMonitoring()
         } catch {
             self.lastError = error.localizedDescription
-        }
-    }
-
-    func applyAppearance() {
-        guard let app = NSApp else { return }
-        let target = appearanceMode.nsAppearance
-        app.appearance = target
-        for window in app.windows {
-            window.appearance = target
         }
     }
 
@@ -201,60 +160,28 @@ final class AppState {
         service?.configStore.paths.configDirectory ?? DiskhoundPaths.default.configDirectory
     }
 
-    func isPartialPruneRecipe(_ recipe: CleanupRecipe) -> Bool {
-        Self.partialPruneRecipeIDs.contains(recipe.id)
+    var displayUnit: Double { capacityUnitMode == .binary ? 1_073_741_824 : 1_000_000_000 }
+    var unit: String { capacityUnitMode == .binary ? "GiB" : "GB" }
+
+    func formatHuman(_ bytes: Int64) -> String { format(bytes, compact: false) }
+    func formatCompact(_ bytes: Int64) -> String { format(bytes, compact: true) }
+    func formatSignedDelta(_ bytes: Int64) -> String {
+        (bytes > 0 ? "+" : "") + formatHuman(bytes)
     }
 
-    func isCustomRecipe(_ recipe: CleanupRecipe) -> Bool {
-        !Self.builtInRecipeIDs.contains(recipe.id)
-    }
-
-    // MARK: - Unit-aware Byte Formatting
-
-    func formatHuman(_ bytes: Int64) -> String {
-        guard capacityUnitMode == .binary else {
-            return ByteFormatting.human(bytes)
+    private func format(_ bytes: Int64, compact: Bool) -> String {
+        let binary = capacityUnitMode == .binary
+        let base = binary ? 1024.0 : 1000.0
+        var value = Double(bytes)
+        var prefix = ""
+        for next in ["K", "M", "G", "T", "P", "E"] where abs(value) >= base {
+            value /= base
+            prefix = next
         }
-        return Self.formatBinary(bytes, compact: false)
-    }
-
-    func formatCompact(_ bytes: Int64) -> String {
-        guard capacityUnitMode == .binary else {
-            return ByteFormatting.compact(bytes)
-        }
-        return Self.formatBinary(bytes, compact: true)
-    }
-
-    func formatSignedDelta(_ delta: Int64) -> String {
-        guard capacityUnitMode == .binary else {
-            return ByteFormatting.signedDelta(delta)
-        }
-        if delta == 0 { return "0" }
-        let sign = delta > 0 ? "+" : "-"
-        let mag = abs(delta)
-        return sign + Self.formatBinary(mag, compact: true)
-    }
-
-    private static func formatBinary(_ bytes: Int64, compact: Bool) -> String {
-        let sign = bytes < 0 ? "-" : ""
-        let absVal = Double(abs(bytes))
-        let kib = 1024.0
-        let mib = kib * 1024.0
-        let gib = mib * 1024.0
-        let tib = gib * 1024.0
-
-        if absVal >= tib {
-            return String(format: "%@%.2f%@", sign, absVal / tib, compact ? "Ti" : " TiB")
-        } else if absVal >= gib {
-            let v = absVal / gib
-            return String(format: v >= 100 ? "%@%.0f%@" : "%@%.1f%@", sign, v, compact ? "Gi" : " GiB")
-        } else if absVal >= mib {
-            return String(format: "%@%.0f%@", sign, absVal / mib, compact ? "Mi" : " MiB")
-        } else if absVal >= kib {
-            return String(format: "%@%.0f%@", sign, absVal / kib, compact ? "Ki" : " KiB")
-        } else {
-            return "\(sign)\(abs(bytes))\(compact ? "B" : " B")"
-        }
+        if prefix.isEmpty { return "\(bytes) B" }
+        let suffix = prefix + (binary ? "i" : "")
+        let number = String(format: abs(value) >= 100 ? "%.0f" : "%.1f", value)
+        return number + (compact ? suffix : " " + suffix + "B")
     }
 
     func startMonitoring() {
@@ -269,7 +196,6 @@ final class AppState {
         monitorTask = Task { [weak self] in
             guard let self else { return }
             await self.scanNow(forceDirectories: true)
-            await self.refreshRecipeEstimates()
             while !Task.isCancelled {
                 let interval = max(10, self.config.sampleIntervalSeconds)
                 try? await Task.sleep(for: .seconds(interval))
@@ -303,6 +229,7 @@ final class AppState {
             let result = try await service.performTick(
                 forceDirectoryScan: forceDirectories,
                 evaluateAlerts: true,
+                allowedPaths: allowedPaths,
                 localNotifier: notifier
             )
             self.config = service.configStore.loadConfig()
@@ -323,6 +250,7 @@ final class AppState {
         guard let service else { return }
         self.config = service.configStore.loadConfig()
         self.recipes = service.configStore.loadRecipes()
+        directoryDeltas = service.currentDeltas(for: config.watchedDirectories)
         if let snap = snapshot {
             self.level = AlertEvaluator.classify(
                 hardAvailableGB: snap.hardAvailableGB,
@@ -332,36 +260,32 @@ final class AppState {
         }
         updateDockIcon()
         reloadHistory()
-        Task { await refreshRecipeEstimates() }
     }
 
     func reloadHistory() {
         guard let service else { return }
         let since = Date().addingTimeInterval(-selectedRange.hours * 3600.0)
         self.historySamples = (try? service.historyStore.fetchDiskSamples(since: since)) ?? []
-        let watched = Set(config.watchedDirectories.map(\.id))
-        rangeDeltas = selectedRange == .day ? directoryDeltas :
-            ((try? service.historyStore.fetchDirectoryDeltas(lookbackHours: selectedRange.hours)) ?? [])
-            .filter { watched.contains($0.id) }
-        self.recentAlerts = (try? service.historyStore.fetchRecentAlerts(limit: 1000)) ?? []
-        let day = Date().addingTimeInterval(-24.5 * 3600)
-        if recentAlerts.contains(where: { $0.timestamp >= day && $0.level.hasPrefix("cleanup.") }) {
-            forecast = nil
-        } else {
-            let samples = (try? service.historyStore.fetchDiskSamples(since: day)) ?? []
-            forecast = CapacityForecast.estimate(samples, criticalGB: config.criticalGB)
-        }
     }
 
-    var rootSizes: [String: Int64] = [:]
-    var cleanupQueue: [CleanupRecipe] = []
-    var lastRun: CleanupRunResult?
+    var allowedPaths: Set<String> {
+        Set(config.watchedDirectories.filter { access.includes($0.path) }.map(\.path))
+    }
+
+    var topDirectories: [DirectoryDelta] {
+        Array(directoryDeltas.filter { $0.status == .available && allowedPaths.contains($0.path) }.prefix(3))
+    }
 
     func saveConfig(_ newConfig: DiskhoundConfig) {
         guard let service else { return }
         do {
             try service.configStore.saveConfig(newConfig)
+            let changed = config.watchedDirectories != newConfig.watchedDirectories
             self.config = newConfig
+            if changed {
+                directoryDeltas = service.currentDeltas(for: newConfig.watchedDirectories)
+                Task { await scanNow() }
+            }
             if let snap = snapshot {
                 self.level = AlertEvaluator.classify(
                     hardAvailableGB: snap.hardAvailableGB,
@@ -388,7 +312,6 @@ final class AppState {
             try service.configStore.saveRecipes(updated)
             self.recipes = updated
             self.lastError = nil
-            Task { await refreshRecipeEstimates() }
         } catch {
             self.lastError = error.localizedDescription
         }
@@ -401,7 +324,6 @@ final class AppState {
         do {
             try service.configStore.saveRecipes(updated)
             self.recipes = updated
-            self.recipeEstimates.removeValue(forKey: id)
             self.lastError = nil
         } catch {
             self.lastError = error.localizedDescription
@@ -412,7 +334,7 @@ final class AppState {
         guard let service else { return }
         testAlertStatus = l10n.t("Sending...", "发送中...")
         do {
-            let (_, outcome) = try await service.sendTestAlert(localNotifier: Self.makeLocalNotifier())
+            let (_, outcome) = try await service.sendTestAlert(allowedPaths: allowedPaths, localNotifier: Self.makeLocalNotifier())
             if outcome.delivered {
                 testAlertStatus = l10n.t("Delivered successfully", "发送成功")
             } else if outcome.errors.isEmpty {
@@ -429,54 +351,49 @@ final class AppState {
         }
     }
 
-    private(set) var running: [String: CleanupControl] = [:]
-    private(set) var stopping: Set<String> = []
-    private(set) var results: [String: CleanupRunResult] = [:]
-    private(set) var stopped: Set<String> = []
-    private var refreshingAfterCleanup = false
-    private var needsCleanupRefresh = false
+    private(set) var running: CleanupRecipe?
+    private(set) var stopping = false
+    private(set) var feedback: (recipe: CleanupRecipe, text: String)?
+    private var control: CleanupControl?
+    private var clearFeedback: Task<Void, Never>?
 
-    func stopCleanup(_ id: String) {
-        cleanupQueue.removeAll()
-        guard running[id]?.stop() == true else { return }
-        stopping.insert(id)
+    func stopCleanup() {
+        if control?.stop() == true { stopping = true }
     }
 
     func runCleanup(_ recipe: CleanupRecipe) {
-        let id = recipe.id
-        guard running.isEmpty else { return }
-        let control = CleanupControl()
-        running[id] = control
-        results[id] = nil
-        stopped.remove(id)
-        let volumePath = config.volumePath
+        guard running == nil else { return }
+        guard let service, service.configStore.loadRecipes().contains(recipe) else {
+            reloadFromDisk()
+            lastError = l10n.t("Recipe changed. Check it again.", "方案已更改，请重新检查。")
+            return
+        }
+        clearFeedback?.cancel()
+        feedback = nil
+        let handle = CleanupControl()
+        control = handle
+        running = recipe
         Task {
             let result = await Task.detached(priority: .userInitiated) {
-                CleanupExecutor.run(recipe: recipe, volumePath: volumePath, control: control)
+                CleanupExecutor.run(recipe: recipe, control: handle)
             }.value
-            running[id] = nil
-            if stopping.remove(id) != nil { stopped.insert(id) }
-            results[id] = result
-            lastRun = result
-            try? service?.historyStore.recordCleanup(result, stopped: stopped.contains(id))
-            reloadHistory()
-            if result.exitCode != 0 || stopped.contains(id) { cleanupQueue.removeAll() }
-            if !cleanupQueue.isEmpty {
-                let next = cleanupQueue.removeFirst()
-                if recipes.contains(next) { runCleanup(next) }
-                else { cleanupQueue.removeAll() }
+            let l = l10n
+            if stopping {
+                feedback = (recipe, l.t("Stopped", "已停止"))
+            } else if result.exitCode == 0 {
+                feedback = (recipe, l.t("Done", "已完成"))
+            } else {
+                let reason = result.stderr.prefix(300)
+                lastError = l.t("Cleanup failed", "清理失败") + " (\(result.exitCode))\n\(reason)"
             }
-
-            // Coalesce completions while a full directory scan is underway.
-            needsCleanupRefresh = true
-            guard !refreshingAfterCleanup else { return }
-            refreshingAfterCleanup = true
-            while needsCleanupRefresh {
-                needsCleanupRefresh = false
-                await scanNow(forceDirectories: true)
-                await refreshRecipeEstimates()
+            running = nil
+            stopping = false
+            control = nil
+            clearFeedback = Task {
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { feedback = nil }
             }
-            refreshingAfterCleanup = false
+            await scanNow()
         }
     }
 

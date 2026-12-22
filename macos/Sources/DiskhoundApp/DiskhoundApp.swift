@@ -3,19 +3,7 @@ import AppKit
 import DiskhoundCore
 
 enum MainTab: String, CaseIterable, Identifiable {
-    case home = "Home"
-    case explorer = "Explorer"
-    case cleanups = "Cleanups"
-    case activity = "Activity"
-
-    var symbol: String {
-        switch self {
-        case .home: "square.grid.2x2"
-        case .explorer: "folder"
-        case .cleanups: "sparkles"
-        case .activity: "waveform.path.ecg"
-        }
-    }
+    case home, cleanups, settings
 
     var id: String { rawValue }
 }
@@ -26,9 +14,6 @@ final class DiskhoundAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let showInDock = UserDefaults.standard.object(forKey: "dh.showInDock") as? Bool ?? true
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
-        let savedMode = UserDefaults.standard.string(forKey: "dh.appearanceMode")
-            .flatMap(AppearanceMode.init) ?? .system
-        NSApp.appearance = savedMode.nsAppearance
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -58,7 +43,6 @@ struct DiskhoundApp: App {
             }
             .onAppear {
                 appDelegate.onReopen = { openDashboard() }
-                appState.applyAppearance()
             }
         } label: {
             Image(nsImage: DynamicIconRenderer.renderMenuBarCompositeImage(
@@ -71,20 +55,17 @@ struct DiskhoundApp: App {
 
         Window("Diskhound", id: "dashboard") {
             DashboardView(appState: appState)
-                .frame(minWidth: 830, minHeight: 540)
+                .frame(width: 660, height: 420)
+                .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
                     appDelegate.onReopen = { openDashboard() }
-                    appState.applyAppearance()
                     appState.updateDockIcon(force: true)
                 }
         }
-        .defaultSize(width: 900, height: 610)
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultSize(width: 660, height: 420)
         .commands { DiskhoundCommands(appState: appState) }
-
-        Settings {
-            SettingsView(appState: appState)
-                .frame(minWidth: 720, idealWidth: 780, minHeight: 510, idealHeight: 550)
-        }
     }
 
     private func openDashboard() {
@@ -93,249 +74,122 @@ struct DiskhoundApp: App {
     }
 }
 
-// MARK: - 01 Menu Bar Tray Popover (1:1 Prototype)
-
-struct MenuBarPopoverView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Bindable var appState: AppState
-    let onOpenDashboard: () -> Void
-
-    var body: some View {
-        let t = ThemeTokens.vercel(for: colorScheme)
-        let l = appState.l10n
-
-        VStack(alignment: .leading, spacing: 14) {
-            // Header
-            HStack(spacing: 8) {
-                HoundFeedback(appState: appState)
-                Text("Diskhound")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(t.fg)
-                StatusDotView(level: appState.level)
-                Text(appState.snapshot?.volumePath ?? appState.config.volumePath)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(t.dim)
-                Spacer()
-            }
-
-            // Headroom Card
-            VercelCard(padding: EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)) {
-                if let snap = appState.snapshot {
-                    HStack(spacing: 16) {
-                        HeadroomRingView(
-                            usedRatio: snap.usedPercentage / 100.0,
-                            valueText: appState.formatCompact(snap.hardAvailableBytes),
-                            subtitle: l.t("Free", "可用"),
-                            size: 80
-                        )
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(l.t("Purgeable", "可清除"))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(t.dim)
-                                Spacer()
-                                Text(appState.formatHuman(snap.purgeableBytes))
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(t.fg)
-                            }
-                            HStack {
-                                Text(l.t("Used", "已用"))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(t.dim)
-                                Spacer()
-                                Text("\(Int(snap.usedPercentage.rounded()))% · \(appState.formatCompact(snap.totalBytes))")
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(t.fg)
-                            }
-                            HairlineProgressBar(progress: snap.usedPercentage / 100.0)
-                                .padding(.vertical, 2)
-                            HStack {
-                                Text(l.t("Redline", "红线"))
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(t.dim)
-                                Spacer()
-                                HStack(spacing: 3) {
-                                    Text("\(Int(appState.config.warningGB))G")
-                                        .foregroundStyle(t.warn)
-                                    Text("/")
-                                        .foregroundStyle(t.dim)
-                                    Text("\(Int(appState.config.criticalGB))G")
-                                        .foregroundStyle(t.crit)
-                                }
-                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-                            }
-                        }
-                    }
-                } else {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text(l.t("Sampling disk...", "正在采样磁盘..."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(t.dim)
-                        Spacer()
-                    }
-                    .padding(.vertical, 10)
-                }
-            }
-
-            Button {
-                appState.selectedTab = appState.level == .critical ? .cleanups : .explorer
-                onOpenDashboard()
-            } label: {
-                HStack {
-                    Text(appState.smartSummary).font(.callout).multilineTextAlignment(.leading)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
-
-            // 24h Growth Top 3
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    KickerText(l.t("24h Growth", "24 小时增长"))
-                    Spacer()
-                    if let ts = appState.snapshot?.timestamp {
-                        Text(ts.formatted(date: .omitted, time: .standard))
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(t.dim)
-                    }
-                }
-                .padding(.bottom, 6)
-
-                let topDirs = Array(appState.directoryDeltas.filter(\.exists).prefix(3))
-                if topDirs.isEmpty {
-                    Text(l.t("No directory scan yet", "暂未扫描目录"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(t.dim)
-                        .padding(.vertical, 8)
-                } else {
-                    ForEach(Array(topDirs.enumerated()), id: \.element.id) { idx, dir in
-                        HStack(spacing: 8) {
-                            Image(systemName: "folder")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(t.dim)
-                            Text(dir.label)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(t.fg)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(appState.formatHuman(dir.currentBytes))
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(t.fg)
-                            DeltaTagView(
-                                text: dir.hasBaseline ? appState.formatSignedDelta(dir.delta24hBytes) : "—",
-                                isGrowing: dir.delta24hBytes > 0
-                            )
-                        }
-                        .padding(.vertical, 8)
-                        if idx < topDirs.count - 1 {
-                            HairlineDivider()
-                        }
-                    }
-                }
-            }
-
-            // Footer Actions
-            HStack {
-                Button {
-                    Task { await appState.manualScan() }
-                } label: {
-                    HStack(spacing: 5) {
-                        if appState.isScanning {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        Text(l.t("Scan", "扫描"))
-                    }
-                }
-                .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
-                .disabled(appState.isScanning)
-
-                Spacer()
-
-                HStack(spacing: 6) {
-                    Button {
-                        appState.selectedTab = .home
-                        onOpenDashboard()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(l.t("Home", "主界面"))
-                        }
-                    }
-                    .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
-
-                    SettingsLink {
-                        Image(systemName: "gearshape")
-                    }
-                    .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true, iconOnly: true))
-                    .help(l.t("Settings…", "设置…"))
-                    .keyboardShortcut(",", modifiers: .command)
-
-                    Button {
-                        NSApp.terminate(nil)
-                    } label: {
-                        Image(systemName: "power")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true, iconOnly: true))
-                    .help(l.t("Quit Diskhound", "退出 Diskhound"))
-                }
-            }
-            .padding(.top, 2)
-        }
-        .padding(16)
-        .frame(width: 340)
-        .environment(\.scanFeedback, appState.scanFeedback)
-        .background(t.win)
-    }
-}
-
 struct DashboardView: View {
     @Bindable var appState: AppState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
+        let t = ThemeTokens.vercel(for: scheme)
         let l = appState.l10n
-        NavigationSplitView {
-            List(MainTab.allCases, selection: $appState.selectedTab) { tab in
-                Label(l.tab(tab), systemImage: tab.symbol).tag(tab)
-            }
-            .navigationSplitViewColumnWidth(min: 140, ideal: 164, max: 210)
-            .safeAreaInset(edge: .bottom) {
-                SettingsLink { Label(l.t("Settings…", "设置…"), systemImage: "gearshape") }
-                    .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding()
-            }
-        } detail: {
+        VStack(spacing: 0) {
+            ZStack {
+                HStack(spacing: 6) {
+                    HoundFeedback(appState: appState)
+                    Text("Diskhound").font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    ScanButton(appState: appState)
+                }.padding(.leading, 77).padding(.trailing, 16)
+                VercelSegmentedControl(items: MainTab.allCases, selection: $appState.selectedTab, title: l.tab)
+            }.frame(height: 51)
+            HairlineDivider()
             Group {
                 switch appState.selectedTab {
                 case .home: OverviewView(appState: appState)
-                case .explorer: ExplorerView(appState: appState)
                 case .cleanups: CleanupsView(appState: appState)
-                case .activity: ActivityView(appState: appState)
+                case .settings: SettingsView(appState: appState)
                 }
             }
-            .frame(minWidth: 680, maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(l.tab(appState.selectedTab))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: appState.selectedTab)
-            .toolbar {
-                if let date = appState.snapshot?.timestamp {
-                    Text(date, style: .time).font(.caption).foregroundStyle(.secondary)
+            .frame(width: 632, height: 340)
+            .padding(14)
+            .transition(.opacity)
+            .animation(reduced ? nil : .easeOut(duration: 0.16), value: appState.selectedTab)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(t.fg)
+        .background(t.win)
+        .environment(\.scanFeedback, appState.scanFeedback)
+        .sheet(isPresented: $appState.showShortcuts) { SettingsShortcuts(l: l) }
+        .sheet(isPresented: $appState.showUpdates) { UpdateSheet(appState: appState) }
+        .sheet(item: $appState.access.prompt) { folder in
+            DirectoryAccessSheet(appState: appState, folder: folder)
+        }
+        .sheet(item: $appState.editingRecipe) { draft in
+            PlaybookEditorSheet(l10n: l, draft: draft, onSave: { recipe in
+                appState.saveRecipe(recipe)
+                appState.editingRecipe = nil
+            }, onDelete: draft.isNew ? nil : {
+                appState.deleteRecipe(id: draft.id)
+                appState.editingRecipe = nil
+            }, onCancel: { appState.editingRecipe = nil })
+        }
+        .alert(l.t("Diskhound", "Diskhound"), isPresented: Binding(
+            get: { appState.lastError != nil }, set: { if !$0 { appState.lastError = nil } }
+        )) { Button(l.t("OK", "好")) {} } message: { Text(appState.lastError ?? "") }
+    }
+}
+
+struct ScanButton: View {
+    @Bindable var appState: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        let l = appState.l10n
+        Button { Task { await appState.manualScan() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.clockwise")
+                    .rotationEffect(.degrees(Double(appState.scanFeedback) * 360))
+                    .animation(reduced ? nil : .easeOut(duration: 0.8), value: appState.scanFeedback)
+                Text(appState.isScanning ? l.t("Scanning", "扫描中") : l.t("Scan", "扫描"))
+            }
+        }.buttonStyle(VercelButtonStyle()).disabled(appState.isScanning)
+    }
+}
+
+struct MenuBarPopoverView: View {
+    @Bindable var appState: AppState
+    let onOpenDashboard: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+
+    private func open(_ tab: MainTab) {
+        appState.selectedTab = tab
+        dismiss()
+        onOpenDashboard()
+    }
+
+    var body: some View {
+        let t = ThemeTokens.vercel(for: scheme)
+        let l = appState.l10n
+        VStack(spacing: 12) {
+            HStack(spacing: 7) {
+                HoundFeedback(appState: appState)
+                Text("Diskhound").font(.system(size: 14, weight: .semibold))
+                StatusDotView(level: appState.level)
+                Spacer()
+                Button { open(.settings) } label: { Image(systemName: "slider.horizontal.3") }
+                    .buttonStyle(.plain).help(l.tab(.settings))
+            }.frame(height: 27)
+            VercelCard(padding: EdgeInsets(top: 11, leading: 11, bottom: 11, trailing: 11)) {
+                HStack(spacing: 14) {
+                    CapacityRing(appState: appState, size: 74)
+                    CapacityDetails(appState: appState, compact: true)
                 }
-                Button { Task { await appState.manualScan() } } label: {
-                    Label(l.t("Scan", "扫描"), systemImage: "arrow.clockwise")
-                }.disabled(appState.isScanning)
-                if appState.isScanning { ProgressView().controlSize(.small) }
+            }
+            DirectoryCard(appState: appState, compact: true) {
+                appState.settingsSection = .directories
+                open(.settings)
+            }
+            HStack {
+                ScanButton(appState: appState)
+                Spacer()
+                Button { open(.home) } label: { Label(l.tab(.home), systemImage: "arrow.up.right") }
+                    .buttonStyle(VercelButtonStyle(variant: .primary))
+                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
+                    .buttonStyle(VercelButtonStyle(iconOnly: true)).help(l.t("Quit", "退出"))
             }
         }
+        .padding(14).frame(width: 300).font(.system(size: 12))
+        .foregroundStyle(t.fg).background(t.win)
+        .environment(\.scanFeedback, appState.scanFeedback)
     }
 }

@@ -45,7 +45,7 @@ struct DiskhoundCLI {
             warningGB: config.warningGB,
             criticalGB: config.criticalGB
         )
-        let deltas = (try? service.historyStore.fetchDirectoryDeltas(lookbackHours: 24.0)) ?? []
+        let deltas = service.currentDeltas(for: config.watchedDirectories)
 
         let badge: String
         switch level {
@@ -109,7 +109,6 @@ struct DiskhoundCLI {
 
     static func runClean(service: WatchdogService, args: [String]) {
         let recipes = service.configStore.loadRecipes()
-        let config = service.configStore.loadConfig()
 
         if let runIdx = args.firstIndex(of: "--run"), runIdx + 1 < args.count {
             let id = args[runIdx + 1]
@@ -119,15 +118,14 @@ struct DiskhoundCLI {
             }
             print("Running [\(recipe.id)] \(recipe.name)...")
             print("  Command: \(recipe.command)")
-            let res = CleanupExecutor.run(recipe: recipe, volumePath: config.volumePath)
-            try? service.historyStore.recordCleanup(res)
+            let res = CleanupExecutor.run(recipe: recipe)
             if !res.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 print(res.stdout)
             }
             if !res.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 fputs(res.stderr + "\n", stderr)
             }
-            print("Done (exit \(res.exitCode), \(String(format: "%.1fs", res.durationSeconds))) — volume change \(ByteFormatting.signedDelta(res.freedBytes))")
+            print("Done (exit \(res.exitCode), \(String(format: "%.1fs", res.durationSeconds)))")
             return
         }
 
@@ -175,7 +173,7 @@ struct DiskhoundCLI {
         print("")
         print("Volume       : \(cfg.volumePath)")
         print("Thresholds   : warning < \(cfg.warningGB) GB, critical < \(cfg.criticalGB) GB")
-        print("Sampling     : disk every \(cfg.sampleIntervalSeconds)s, dirs every \(cfg.directoryScanIntervalSeconds)s (or drop >= \(cfg.suddenDropMB) MB)")
+        print("Sampling     : disk every \(cfg.sampleIntervalSeconds)s, dirs every \(cfg.directoryScanIntervalSeconds)s")
         print("Alert Cmd    : \(cfg.alertCommand.isEmpty ? "(not set)" : cfg.alertCommand)")
         print("Alert Webhook: \(cfg.alertWebhookURL.isEmpty ? "(not set)" : cfg.alertWebhookURL)")
         print("Watched Dirs : \(cfg.watchedDirectories.count)")
