@@ -15,13 +15,17 @@ struct ScanSweep: View {
     @Environment(\.scanFeedback) private var trigger
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let lineWidth: CGFloat
+    var arcSpan: Double = 1.0
+    var startAngle: Double = -90
 
     var body: some View {
         if !reduceMotion {
-            Circle().trim(from: 0, to: 0.16)
+            let segment = min(0.16, arcSpan * 0.25)
+            let travel = max(0, (arcSpan - segment) * 360)
+            Circle().trim(from: 0, to: segment)
                 .stroke(Color.accentColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .keyframeAnimator(initialValue: 0.0, trigger: trigger) { view, t in
-                    view.rotationEffect(.degrees(t * 360 - 90)).opacity(sin(t * .pi))
+                    view.rotationEffect(.degrees(startAngle + t * travel)).opacity(sin(t * .pi))
                 } keyframes: { _ in
                     LinearKeyframe(1, duration: 0.75)
                     LinearKeyframe(0, duration: 0)

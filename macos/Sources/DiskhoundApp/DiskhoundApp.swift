@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UserNotifications
 import DiskhoundCore
 
 enum MainTab: String, CaseIterable, Identifiable {
@@ -8,12 +9,22 @@ enum MainTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-final class DiskhoundAppDelegate: NSObject, NSApplicationDelegate {
+final class DiskhoundAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     var onReopen: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let showInDock = UserDefaults.standard.object(forKey: "dh.showInDock") as? Bool ?? true
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+        if Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().delegate = self
+        }
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -41,6 +52,7 @@ struct DiskhoundApp: App {
             MenuBarPopoverView(appState: appState) {
                 openDashboard()
             }
+            .preferredColorScheme(appState.preferredColorScheme)
             .onAppear {
                 appDelegate.onReopen = { openDashboard() }
             }
@@ -57,6 +69,7 @@ struct DiskhoundApp: App {
             DashboardView(appState: appState)
                 .frame(width: 660, height: 420)
                 .ignoresSafeArea(.container, edges: .top)
+                .preferredColorScheme(appState.preferredColorScheme)
                 .onAppear {
                     appDelegate.onReopen = { openDashboard() }
                     appState.updateDockIcon(force: true)
@@ -78,6 +91,7 @@ struct DashboardView: View {
     @Bindable var appState: AppState
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var keyMonitor: Any?
 
     var body: some View {
         let t = ThemeTokens.vercel(for: scheme)
@@ -109,10 +123,38 @@ struct DashboardView: View {
         .foregroundStyle(t.fg)
         .background(t.win)
         .environment(\.scanFeedback, appState.scanFeedback)
-        .sheet(isPresented: $appState.showShortcuts) { SettingsShortcuts(l: l) }
-        .sheet(isPresented: $appState.showUpdates) { UpdateSheet(appState: appState) }
+        .onAppear {
+            guard keyMonitor == nil else { return }
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                let disallowed: NSEvent.ModifierFlags = [.command, .control, .option]
+                guard event.modifierFlags.intersection(disallowed).isEmpty,
+                      event.characters == "?",
+                      !(NSApp.keyWindow?.firstResponder is NSText) else {
+                    return event
+                }
+                Task { @MainActor in
+                    appState.showShortcuts.toggle()
+                }
+                return nil
+            }
+        }
+        .onDisappear {
+            if let monitor = keyMonitor {
+                NSEvent.removeMonitor(monitor)
+                keyMonitor = nil
+            }
+        }
+        .sheet(isPresented: $appState.showShortcuts) {
+            SettingsShortcuts(l: l)
+                .preferredColorScheme(appState.preferredColorScheme)
+        }
+        .sheet(isPresented: $appState.showUpdates) {
+            UpdateSheet(appState: appState)
+                .preferredColorScheme(appState.preferredColorScheme)
+        }
         .sheet(item: $appState.access.prompt) { folder in
             DirectoryAccessSheet(appState: appState, folder: folder)
+                .preferredColorScheme(appState.preferredColorScheme)
         }
         .sheet(item: $appState.editingRecipe) { draft in
             PlaybookEditorSheet(l10n: l, draft: draft, onSave: { recipe in
@@ -122,6 +164,7 @@ struct DashboardView: View {
                 appState.deleteRecipe(id: draft.id)
                 appState.editingRecipe = nil
             }, onCancel: { appState.editingRecipe = nil })
+                .preferredColorScheme(appState.preferredColorScheme)
         }
         .alert(l.t("Diskhound", "Diskhound"), isPresented: Binding(
             get: { appState.lastError != nil }, set: { if !$0 { appState.lastError = nil } }
@@ -132,16 +175,32 @@ struct DashboardView: View {
 struct ScanButton: View {
     @Bindable var appState: AppState
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var spinning = false
+
     var body: some View {
         let l = appState.l10n
         Button { Task { await appState.manualScan() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.clockwise")
-                    .rotationEffect(.degrees(Double(appState.scanFeedback) * 360))
-                    .animation(reduced ? nil : .easeOut(duration: 0.8), value: appState.scanFeedback)
+                    .frame(width: 12, height: 12)
+                    .rotationEffect(.degrees(spinning ? 360 : 0))
+                    .animation(
+                        spinning ? .linear(duration: 0.85).repeatForever(autoreverses: false) : nil,
+                        value: spinning
+                    )
                 Text(appState.isScanning ? l.t("Scanning", "扫描中") : l.t("Scan", "扫描"))
             }
-        }.buttonStyle(VercelButtonStyle()).disabled(appState.isScanning)
+            .animation(nil, value: appState.isScanning)
+        }
+        .buttonStyle(VercelButtonStyle())
+        .disabled(appState.isScanning)
+        .onAppear { spinning = appState.isScanning && !reduced }
+        .onChange(of: appState.isScanning) { _, active in
+            spinning = active && !reduced
+        }
+        .onChange(of: reduced) { _, isReduced in
+            spinning = appState.isScanning && !isReduced
+        }
     }
 }
 

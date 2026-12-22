@@ -21,6 +21,22 @@ public enum TrajectoryRange: String, CaseIterable, Identifiable {
     }
 }
 
+public enum AppTheme: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case dark
+    case light
+
+    public var id: String { rawValue }
+
+    public var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
+}
+
 public enum CapacityUnitMode: String, CaseIterable, Identifiable {
     case decimal = "GB (1000)"
     case binary = "GiB (1024)"
@@ -29,10 +45,15 @@ public enum CapacityUnitMode: String, CaseIterable, Identifiable {
 }
 
 public enum InterfaceLanguage: String, CaseIterable, Identifiable, Sendable {
+    case system = "system"
     case english = "English"
     case chinese = "简体中文"
 
     public var id: String { rawValue }
+
+    public var resolved: InterfaceLanguage {
+        self == .system ? Self.systemDefault() : self
+    }
 
     public static func systemDefault(preferredLanguages: [String] = Locale.preferredLanguages) -> InterfaceLanguage {
         guard let first = preferredLanguages.first?.lowercased() else {
@@ -69,9 +90,14 @@ final class AppState {
     }
     var lastError: String?
     var testAlertStatus: String?
+    var notificationAuthStatus: UNAuthorizationStatus = .notDetermined
     var launchAtLogin: Bool = false
 
     // Persisted UI preferences
+    var appTheme: AppTheme {
+        didSet { UserDefaults.standard.set(appTheme.rawValue, forKey: "dh.appTheme") }
+    }
+    var preferredColorScheme: ColorScheme? { appTheme.colorScheme }
     var capacityUnitMode: CapacityUnitMode {
         didSet { UserDefaults.standard.set(capacityUnitMode.rawValue, forKey: "dh.capacityUnitMode") }
     }
@@ -95,8 +121,9 @@ final class AppState {
     private var lastRenderedDockGauge: DiskGaugeState?
     init() {
         let defaults = UserDefaults.standard
+        self.appTheme = defaults.string(forKey: "dh.appTheme").flatMap(AppTheme.init) ?? .system
         self.capacityUnitMode = defaults.string(forKey: "dh.capacityUnitMode").flatMap(CapacityUnitMode.init) ?? .decimal
-        self.interfaceLanguage = defaults.string(forKey: "dh.interfaceLanguage").flatMap(InterfaceLanguage.init) ?? InterfaceLanguage.systemDefault()
+        self.interfaceLanguage = defaults.string(forKey: "dh.interfaceLanguage").flatMap(InterfaceLanguage.init) ?? .system
         if defaults.object(forKey: "dh.showSpaceInMenuBar") != nil {
             self.showSpaceInMenuBar = defaults.bool(forKey: "dh.showSpaceInMenuBar")
         } else {
@@ -119,6 +146,7 @@ final class AppState {
             self.recipes = svc.configStore.loadRecipes()
             self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
             requestNotificationPermissionIfBundled()
+            Task { await refreshNotificationStatus() }
             startMonitoring()
         } catch {
             self.lastError = error.localizedDescription
@@ -331,9 +359,42 @@ final class AppState {
         }
     }
 
+    func refreshNotificationStatus() async {
+        guard Bundle.main.bundleIdentifier != nil else {
+            notificationAuthStatus = .notDetermined
+            return
+        }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationAuthStatus = settings.authorizationStatus
+    }
+
+    func openNotificationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func sendTestAlert() async {
         guard let service else { return }
         testAlertStatus = l10n.t("Sending...", "发送中...")
+        if config.localNotificationsEnabled && Bundle.main.bundleIdentifier != nil {
+            await refreshNotificationStatus()
+            if notificationAuthStatus == .notDetermined {
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                await refreshNotificationStatus()
+            }
+            if notificationAuthStatus == .denied {
+                let hasOtherChannels = !config.alertCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !config.alertWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if !hasOtherChannels {
+                    testAlertStatus = l10n.t(
+                        "Notifications are disabled in System Settings.",
+                        "系统设置中未开启通知权限。"
+                    )
+                    return
+                }
+            }
+        }
         do {
             let (_, outcome) = try await service.sendTestAlert(allowedPaths: allowedPaths, localNotifier: Self.makeLocalNotifier())
             if outcome.delivered {
@@ -417,14 +478,23 @@ final class AppState {
     }
 
     private static func makeLocalNotifier() -> (@Sendable (String, String) -> Void)? {
-        guard Bundle.main.bundleIdentifier != nil else { return nil }
+        if Bundle.main.bundleIdentifier != nil {
+            return { title, body in
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = body
+                content.sound = .default
+                let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+                UNUserNotificationCenter.current().add(req)
+            }
+        }
         return { title, body in
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            content.sound = .default
-            let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-            UNUserNotificationCenter.current().add(req)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            let escapedTitle = title.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            let escapedBody = body.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            process.arguments = ["-e", "display notification \"\(escapedBody)\" with title \"\(escapedTitle)\""]
+            try? process.run()
         }
     }
 }

@@ -14,14 +14,19 @@ struct SettingsShortcuts: View {
                     .buttonStyle(VercelButtonStyle()).keyboardShortcut(.cancelAction)
             }
             Text(l.t("Available while Diskhound is active", "Diskhound 位于前台时可用")).foregroundStyle(.secondary)
-            HStack(spacing: 24) {
+            HStack(alignment: .top, spacing: 24) {
                 group(l.t("Navigation & window", "导航与窗口"), [
-                    (l.tab(.home), "⌘1"), (l.tab(.cleanups), "⌘3"), (l.tab(.settings), "⌘,"),
+                    (l.tab(.home), "⌘1"),
+                    (l.tab(.cleanups), "⌘2"),
+                    (l.tab(.settings), "⌘3 / ⌘,"),
+                    (l.t("Shortcuts", "快捷键"), "?"),
                     (l.t("Close window", "关闭窗口"), "⌘W")
                 ])
                 group(l.t("Actions", "常用操作"), [
-                    (l.t("Scan now", "立即扫描"), "⌘R"), (l.t("Copy summary", "复制磁盘摘要"), "⇧⌘C"),
-                    (l.t("New cleanup", "新建清理方案"), "⌘N"), (l.t("Diskhound Help", "Diskhound 帮助"), "⇧⌘/")
+                    (l.t("Scan now", "立即扫描"), "⌘R"),
+                    (l.t("Copy summary", "复制磁盘摘要"), "⇧⌘C"),
+                    (l.t("New cleanup", "新建清理方案"), "⌘N"),
+                    (l.t("Diskhound Help", "Diskhound 帮助"), "⇧⌘/")
                 ])
             }
         }.font(.system(size: 12)).padding(20).frame(width: 504)
@@ -36,7 +41,10 @@ struct SettingsShortcuts: View {
                 HStack {
                     Text(items[index].0)
                     Spacer()
-                    Text(items[index].1).frame(width: 45, height: 22)
+                    Text(items[index].1)
+                        .font(.system(size: 11, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 32, minHeight: 22)
                         .background(ThemeTokens.vercel(for: scheme).win, in: RoundedRectangle(cornerRadius: 5))
                 }.frame(height: 34)
             }

@@ -87,6 +87,21 @@ struct PlaybookEditorSheet: View {
             field(l.t("Custom command", "自定义命令"), l.t("Shell command", "输入清理命令"), $draft.command)
             field(l.t("Target paths", "目标路径"), l.t("Optional, comma-separated", "可选，多个路径用逗号分隔"), $draft.targetPathsText)
             HStack {
+                Text(l.t("Risk", "风险等级")).foregroundStyle(.secondary)
+                Spacer()
+                VercelValueGroup(
+                    items: [CleanupRisk.safe, .moderate, .caution],
+                    selection: $draft.risk,
+                    compact: true,
+                    help: { l.risk($0) }
+                ) { risk in
+                    HStack(spacing: 4) {
+                        Image(systemName: riskIcon(risk))
+                        Text(l.risk(risk))
+                    }
+                }
+            }
+            HStack {
                 if onDelete != nil {
                     Button(l.t("Delete", "删除")) { deleting = true }
                         .buttonStyle(VercelButtonStyle(variant: .destructive))
@@ -103,6 +118,14 @@ struct PlaybookEditorSheet: View {
         .alert(l.t("Delete this cleanup?", "删除此方案？"), isPresented: $deleting) {
             Button(l.t("Delete", "删除"), role: .destructive) { onDelete?() }
             Button(l.t("Cancel", "取消"), role: .cancel) {}
+        }
+    }
+
+    private func riskIcon(_ risk: CleanupRisk) -> String {
+        switch risk {
+        case .safe: "checkmark.shield"
+        case .moderate: "exclamationmark.shield"
+        case .caution: "exclamationmark.triangle"
         }
     }
 

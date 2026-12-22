@@ -193,6 +193,59 @@ struct VercelSegmentedControl<Item: Hashable & Identifiable>: View {
     }
 }
 
+struct VercelValueGroup<Value: Hashable, LabelContent: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicator
+    let items: [Value]
+    @Binding var selection: Value
+    var compact: Bool = false
+    var isDisabled: (Value) -> Bool = { _ in false }
+    var help: (Value) -> String = { _ in "" }
+    @ViewBuilder let label: (Value) -> LabelContent
+
+    var body: some View {
+        let t = ThemeTokens.vercel(for: colorScheme)
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                let isSelected = selection == item
+                let disabled = isDisabled(item)
+                let tip = help(item)
+                Button {
+                    selection = item
+                } label: {
+                    label(item)
+                        .font(.system(size: compact ? 11 : 12, weight: isSelected ? .semibold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? t.fg : t.dim)
+                        .frame(minWidth: compact ? 26 : 30, minHeight: compact ? 21 : 22)
+                        .padding(.horizontal, compact ? 6 : 7)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous)
+                                    .fill(t.surfaceStrong)
+                                    .matchedGeometryEffect(id: "selected", in: indicator)
+                            }
+                        }
+                        .opacity(disabled ? 0.35 : 1)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .help(tip)
+                .accessibilityLabel(tip)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
+        .padding(2)
+        .background(t.surface, in: RoundedRectangle(cornerRadius: t.radiusBtn + 2, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: t.radiusBtn + 2, style: .continuous)
+                .strokeBorder(t.line, lineWidth: 1)
+        )
+    }
+}
+
 struct HeadroomRingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealed = false
@@ -202,37 +255,45 @@ struct HeadroomRingView: View {
     let subtitle: String
     var size: CGFloat = 108
 
+    private let arcSpan: Double = 260.0 / 360.0
+    private let startAngle: Double = 140.0
+
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
         let clamped = min(1, max(0, usedRatio))
-        let lineWidth: CGFloat = size >= 100 ? 7 : 6
+        let lineWidth: CGFloat = size >= 100 ? 4 : 3.5
 
         ZStack {
             Circle()
-                .stroke(t.track, lineWidth: lineWidth)
+                .trim(from: 0, to: arcSpan)
+                .stroke(
+                    t.track,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: [2, 5])
+                )
+                .rotationEffect(.degrees(startAngle))
             Circle()
-                .trim(from: 0, to: revealed || reduceMotion ? clamped : 0)
+                .trim(from: 0, to: (revealed || reduceMotion ? clamped : 0) * arcSpan)
                 .stroke(t.fill, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
+                .rotationEffect(.degrees(startAngle))
                 .animation(reduceMotion ? nil : .smooth(duration: 0.65), value: revealed)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: clamped)
                 .onAppear { revealed = true }
 
-            ScanSweep(lineWidth: lineWidth)
-            VStack(spacing: 2) {
+            ScanSweep(lineWidth: lineWidth, arcSpan: arcSpan, startAngle: startAngle)
+            VStack(spacing: 3) {
                 Text(valueText)
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: valueText)
-                    .font(.system(size: size >= 100 ? 24 : 17, weight: .bold))
+                    .font(.system(size: size >= 100 ? 21 : 15, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(t.fg)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Text(subtitle)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 9.5, weight: .regular))
                     .foregroundStyle(t.dim)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 12)
         }
         .frame(width: size, height: size)
     }

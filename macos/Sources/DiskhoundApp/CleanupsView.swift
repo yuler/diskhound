@@ -62,11 +62,11 @@ struct CleanupsView: View {
         let t = ThemeTokens.vercel(for: scheme)
         let info = description(for: recipe)
         let symbols = ["xcode-derived-data": "slider.horizontal.3", "pnpm-store-prune": "doc", "ios-simulator-caches": "sun.max"]
-        return VercelCard(padding: EdgeInsets(top: 17, leading: 17, bottom: 17, trailing: 17)) {
-            VStack(alignment: .leading, spacing: 9) {
+        return VercelCard(padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)) {
+            VStack(alignment: .leading, spacing: 6) {
                 Label(info.title, systemImage: symbols[recipe.id] ?? "folder")
-                    .font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text(info.detail).lineLimit(2).foregroundStyle(t.dim).help(info.detail)
+                    .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(info.detail).font(.system(size: 11.5)).lineLimit(2).foregroundStyle(t.dim).help(info.detail)
                 Spacer(minLength: 0)
                 HStack {
                     if info.custom {
@@ -88,9 +88,9 @@ struct CleanupsView: View {
                             Text(l.t("Clean", "清理")).frame(minWidth: 50)
                         }.buttonStyle(VercelButtonStyle(variant: .primary)).disabled(appState.running != nil)
                     }
-                }.frame(height: 27)
+                }.frame(height: 26)
             }
-            .frame(height: 113)
+            .frame(height: 82)
             .animation(reduced ? nil : .easeOut(duration: 0.2), value: appState.feedback?.recipe.id)
         }
     }

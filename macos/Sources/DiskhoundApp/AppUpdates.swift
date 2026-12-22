@@ -73,6 +73,7 @@ struct UpdateSettings: View {
             Toggle(l.t("Download updates in the background", "在后台下载更新"), isOn: $updates.downloads)
                 .disabled(!updates.configured || !updates.automatic)
             UpdateButton(appState: appState)
+                .buttonStyle(VercelButtonStyle())
             if !updates.configured {
                 Text(l.t("Automatic updates require a release build.", "正式发行版支持自动更新。")).foregroundStyle(.secondary)
             }
@@ -97,19 +98,56 @@ struct AboutSettings: View {
 struct CLIInstaller: View {
     let l: L10n
     @State private var message = ""
+    @State private var confirmOverwrite = false
+
+    private var linkURL: URL {
+        DiskhoundPaths.realHomeDirectory()
+            .appendingPathComponent(".local/bin")
+            .appendingPathComponent("diskhound")
+    }
+
     var body: some View {
         Button(l.t("Install CLI in ~/.local/bin", "安装命令行工具到 ~/.local/bin")) {
-            let dir = DiskhoundPaths.realHomeDirectory().appendingPathComponent(".local/bin")
-            let target = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/diskhound")
-            do {
-                let fm = FileManager.default
-                guard fm.isExecutableFile(atPath: target.path) else { throw CocoaError(.fileNoSuchFile) }
-                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                try fm.createSymbolicLink(at: dir.appendingPathComponent("diskhound"), withDestinationURL: target)
-                message = l.t("Installed", "安装完成")
-            } catch { message = error.localizedDescription }
+            install(overwrite: false)
         }
-        Text(message).font(.caption)
+        .buttonStyle(VercelButtonStyle())
+        .alert(l.t("Overwrite existing CLI?", "覆盖已存在的命令行工具？"), isPresented: $confirmOverwrite) {
+            Button(l.t("Cancel", "取消"), role: .cancel) {}
+            Button(l.t("Overwrite", "覆盖"), role: .destructive) {
+                install(overwrite: true)
+            }
+        } message: {
+            Text(l.t(
+                "A file named \"diskhound\" already exists in ~/.local/bin. Do you want to replace it?",
+                "~/.local/bin 中已存在名为 \"diskhound\" 的文件，是否覆盖？"
+            ))
+        }
+        if !message.isEmpty {
+            Text(message).font(.caption)
+        }
+    }
+
+    private func install(overwrite: Bool) {
+        let link = linkURL
+        let dir = link.deletingLastPathComponent()
+        let target = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/diskhound")
+        let fm = FileManager.default
+        do {
+            guard fm.isExecutableFile(atPath: target.path) else { throw CocoaError(.fileNoSuchFile) }
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let exists = fm.fileExists(atPath: link.path) || (try? fm.attributesOfItem(atPath: link.path)) != nil
+            if exists {
+                guard overwrite else {
+                    confirmOverwrite = true
+                    return
+                }
+                try fm.removeItem(at: link)
+            }
+            try fm.createSymbolicLink(at: link, withDestinationURL: target)
+            message = l.t("Installed", "安装完成")
+        } catch {
+            message = error.localizedDescription
+        }
     }
 }
 
@@ -120,7 +158,9 @@ struct UpdateSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             AboutSettings(appState: appState)
             UpdateSettings(appState: appState)
-            Button(appState.l10n.t("Done", "完成")) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(appState.l10n.t("Done", "完成")) { dismiss() }
+                .buttonStyle(VercelButtonStyle())
+                .keyboardShortcut(.cancelAction)
         }.padding(20)
     }
 }
