@@ -1,0 +1,111 @@
+/* Numbered annotation pins anchored directly on/beside the UI element they explain.
+   Place inside a `position: relative` target; use `.pin-r` near the right edge so text grows inward. */
+.pin {
+  position: absolute;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--pri);
+  color: var(--pri-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 2px 8px var(--shadow);
+}
+
+.pin.on,
+body.inline-notes .pin {
+  z-index: 8;
+}
+
+.pin-r {
+  flex-direction: row-reverse;
+}
+
+.pin-r.on::after,
+body.inline-notes .pin-r::after {
+  padding: 0 6px 0 10px;
+}
+
+.native, .pop {
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--line), 0 16px 40px var(--shadow);
+  border-radius: 14px;
+  overflow: hidden;
+  width: 810px;
+}
+.native img { display:block; width:100%; }
+.native .day, .light .night { display:none }
+.light .day { display:block }
+.native.tray { width:340px }
+.native.review,.native.editor { width:520px }
+.native[class*="main"] { width:980px }
+.bf-desktop { width:980px; height:650px }
+.prefs { width:810px; height:600px }
+.dialog { width:540px; height:530px }
+.ui {
+  display:flex;
+  height:100%;
+  font: 14px/1.5 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.ui section { flex:1; min-width:0 }
+.ui header { padding:15px 26px; border-bottom:1px solid var(--line) }
+.ui article { padding:16px 36px }
+.ui .focus article { max-width:760px; margin: auto; padding-top:36px }
+.ui aside { width:190px; padding:16px; background:var(--surface); border-right:1px solid var(--line) }
+.ui h2 { font-size:44px; letter-spacing:-1.6px; margin:14px 0 }
+.ui h3 { font-size:20px; margin:20px 0 12px }
+.ui h4 { margin:20px 0 6px; font-size:13px; color:var(--dim) }
+.ui small { font-size:14px; font-weight:400; color:var(--dim); letter-spacing:0 }
+.ui b { color:var(--acc-fg) }
+.ui .action { display:inline-block; border-radius:7px; padding:7px 16px; background:var(--pri); color:white; font-weight:500 }
+.ui footer { text-align:right; margin-top:24px }
+.entry,.spread { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.entry { min-height:48px; border-bottom:1px solid var(--line); padding:0 12px }
+.entry strong { font-weight:500 }
+aside .entry { font-size:13px; padding:0 8px; min-height:36px; border:0 }
+.chosen { background:var(--acc); color:var(--acc-fg); border-radius:7px; border-color:transparent }
+.hound { width:30px; vertical-align:middle }
+.trend { display:block; width:100%; height:120px; margin:16px 0 6px }
+.folder { display:inline-block; width:17px; height:12px; border-radius:3px; background:#66baf6; margin-right:10px; box-shadow:inset 0 2px #9cd5ff }
+.ui .code { font:13px/1.6 var(--mono); overflow-wrap:anywhere; background:var(--fill); padding:10px; border-radius:6px }
+.split { display:grid; grid-template-columns: 44% 1fr; gap:26px; margin-top:22px }
+.anchor { position:relative; margin-top:26px; padding:5px 32px 5px 0; color:var(--dim); font-size:13px }
+.anchor .pin { right:2px; top:5px }
+.dialog section { padding:8px 28px }
+.pop { width:340px; padding:20px; height:auto; position:relative }
+.pop footer .action { width:100%; text-align:center }
+.pop .anchor { margin:2px 0 24px }
+.pop .pin { top:0 }
+.prefs .entry { min-height:44px }
+.ui .target { position:relative; padding-right:36px }
+.target .pin { right:4px; top:calc(50% - 10px) }
+.caption { margin-top:4px; font:13px/1.5 var(--sans); color:var(--fg) }
+.ui .target .pin { color:white }
+.ui aside + section article .trend { height:98px }
+.native.inspect { width:920px }
+.multi .bf, .multi .native { zoom:0.6 }
+.multi .caption { font-size:12px }
+
+/* Reserve the captured view sizes before the board measures its grid. */
+.native { aspect-ratio:810 / 600 }
+.native[class*="main"] { aspect-ratio:980 / 678 }
+.native.tray { aspect-ratio:340 / 377 }
+.native.review { aspect-ratio:520 / 410 }
+.native.editor { aspect-ratio:520 / 350 }
+.native.inspect { aspect-ratio:920 / 510 }
+.multi .target { padding-right:50px }
+.ui .focus article > h2 { margin-top:24px }
+.ui .focus article > .trend { margin-top:32px; height:150px }
+.ui .focus article > .trend + .spread { color:var(--dim); font-size:13px; margin-bottom:36px }
+.ui .entry small { display:inline-block; min-width:64px; text-align:right }
+.ui h2 small { letter-spacing:0 }
+.ui .focus header b { padding:5px 14px; background:var(--acc); border-radius:7px }
+.ui .spread > span:first-child { min-width:0 }
+.ui .entry .pin { color:white }
