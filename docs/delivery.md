@@ -2,7 +2,7 @@
 
 ## Review sequence
 
-Compare the native window with [board 01](../prototypes/01-liquid-glass/). Run `swift test` and `swift build` in `macos/` for Swift changes.
+Compare the native window with [board 01](../prototypes/01-macos/). Run `swift test` and `swift build` in `macos/` for Swift changes.
 
 - Verify old settings, custom folder lists, skipped permissions and retry after a denied scan.
 - Check Home and the menu bar with incomplete history, wake from sleep and threshold changes.

@@ -1,6 +1,6 @@
 # Diskhound for macOS
 
-[Board 01](../prototypes/01-liquid-glass/) defines the three tabs in the 660 × 420 window. The window and menu bar popover follow the system appearance. Reduce Motion disables the animated transitions.
+[Board 01](../prototypes/01-macos/) defines the three tabs in the 660 × 420 window. The window and menu bar popover follow the system appearance. Reduce Motion disables the animated transitions.
 
 ## Home and menu bar
 
