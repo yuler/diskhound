@@ -12,7 +12,7 @@ struct DirectoryCard: View {
         let t = ThemeTokens.vercel(for: scheme)
         let rows = appState.topDirectories
         let needsAccess = appState.config.watchedDirectories.contains { folder in
-            !appState.access.includes(folder.path) || appState.needsPermission(folder)
+            !appState.access.skipped(folder.path) && (!appState.access.includes(folder.path) || appState.needsPermission(folder))
         }
         let title = l.t("24h growth", "24 小时增长")
         VStack(spacing: 0) {

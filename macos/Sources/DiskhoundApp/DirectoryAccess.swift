@@ -54,11 +54,14 @@ struct DirectoryAccessSheet: View {
         let l = appState.l10n
         let denied = appState.needsPermission(folder)
         let trash = DiskhoundPaths.expandTilde(folder.path) == DiskhoundPaths.expandTilde("~/.Trash")
+        let name = l.directory(folder.label)
+        let title = denied ? l.t("Cannot read “\(name)”", "暂时无法读取“\(name)”")
+                           : l.t("Allow access to “\(name)”?", "允许访问“\(name)”吗？")
         VStack(alignment: .leading, spacing: 14) {
-            Label(l.directory(folder.label), systemImage: "folder.badge.questionmark").font(.headline)
+            Label(title, systemImage: "folder").font(.headline)
             Text(folder.path).font(.system(.caption, design: .monospaced))
-            Text(l.t("Diskhound reads folder sizes to track growth. You can skip this folder and enable it later.",
-                     "Diskhound 读取目录大小以统计空间增长。你可以跳过，稍后在监控目录中重新授权。"))
+            Text(l.t("Diskhound measures folder growth without moving or deleting files. You can skip this folder and enable it later.",
+                     "Diskhound 统计目录大小和增长，监控不会移动或删除文件。跳过后可在「设置 → 目录」重新授权。"))
             if denied {
                 Text(trash
                      ? l.t("Trash may require Full Disk Access, which grants access beyond Trash. After changing it, restart Diskhound.",

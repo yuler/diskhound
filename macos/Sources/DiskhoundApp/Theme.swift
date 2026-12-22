@@ -170,7 +170,7 @@ struct VercelSegmentedControl<Item: Hashable & Identifiable>: View {
                         .font(.system(size: compact ? 11 : 12, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? t.fg : t.dim)
                         .frame(height: compact ? 21 : 24)
-                        .padding(.horizontal, compact ? 9 : 11)
+                        .padding(.horizontal, compact ? 9 : 15)
                         .background {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous)

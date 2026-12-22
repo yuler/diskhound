@@ -28,6 +28,7 @@ final class WatchedFolderTests: XCTestCase {
         XCTAssertEqual(try reload(withoutTrash, version: nil), defaults)
         XCTAssertEqual(try reload(withoutTrash, version: 2), withoutTrash)
         XCTAssertEqual(try reload(legacy, version: 3), legacy)
+        XCTAssertEqual(try reload([], version: 2), [])
         XCTAssertEqual(try reload([], version: 3), [])
     }
 

@@ -276,7 +276,7 @@ public final class ConfigStore: Sendable {
         }
         let version = doc.tables["general"]?["watched_defaults_version"]?.intValue
         let legacy = DiskhoundConfig.legacyDirectories
-        if version == 3 && doc.arrayTables["watched_directories"] == nil {
+        if (version == 2 || version == 3) && doc.arrayTables["watched_directories"] == nil {
             // An empty array of tables has no TOML header after removing the last folder.
             cfg.watchedDirectories = []
         } else if (version == nil || version == 2) && cfg.watchedDirectories == legacy

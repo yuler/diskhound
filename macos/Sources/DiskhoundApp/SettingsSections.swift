@@ -13,7 +13,7 @@ extension SettingsView {
                             HairlineDivider()
                         }
                     }
-                }.frame(height: min(184, CGFloat(appState.config.watchedDirectories.count) * 46))
+                }.scrollIndicators(.hidden).frame(height: min(184, CGFloat(appState.config.watchedDirectories.count) * 46))
                 HStack {
                     Button(action: addFolder) { Label(l.t("Add folder", "添加目录"), systemImage: "plus") }
                     Spacer()
@@ -34,7 +34,7 @@ extension SettingsView {
                 .foregroundStyle(t.dim).lineLimit(1).truncationMode(.middle).help(folder.path)
             Spacer(minLength: 0)
             if !access.includes(folder.path) || appState.needsPermission(folder) {
-                Button(access.skipped(folder.path) ? l.t("Retry access", "重新授权") : l.t("Allow access", "授权")) {
+                Button(access.skipped(folder.path) || status == .denied ? l.t("Retry access", "重新授权") : l.t("Allow access", "授权")) {
                     appState.access.prompt = folder
                 }.buttonStyle(VercelButtonStyle())
             } else if let status, status != .available {
