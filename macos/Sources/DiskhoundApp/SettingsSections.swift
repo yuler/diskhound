@@ -13,7 +13,7 @@ extension SettingsView {
                             HairlineDivider()
                         }
                     }
-                }.scrollIndicators(.hidden).frame(height: min(184, CGFloat(appState.config.watchedDirectories.count) * 46))
+                }.scrollIndicators(.never).frame(height: min(184, CGFloat(appState.config.watchedDirectories.count) * 46))
                 HStack {
                     Button(action: addFolder) { Label(l.t("Add folder", "添加目录"), systemImage: "plus") }
                     Spacer()

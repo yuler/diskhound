@@ -28,7 +28,7 @@ struct CleanupsView: View {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
                     ForEach(recipes) { recipe in card(recipe) }
                 }
-            }.scrollIndicators(.hidden)
+            }.scrollIndicators(.never)
         }
         .alert(l.t("Run cleanup?", "确认清理？"), isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }
