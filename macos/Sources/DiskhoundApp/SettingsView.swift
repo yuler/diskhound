@@ -87,7 +87,7 @@ struct SettingsView: View {
         }
     }
 
-    func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    func card<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View {
         VercelCard(padding: EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)) {
             VStack(spacing: 0) { content() }
         }
@@ -148,7 +148,11 @@ struct SettingsView: View {
         row(label) {
             Picker("", selection: config(key)) {
                 ForEach(Set(options + [appState.config[keyPath: key]]).sorted(), id: \.self) { n in
-                    Text("\(n) \(suffix)").tag(n)
+                    if key == \.directoryScanIntervalSeconds && n.isMultiple(of: 60) {
+                        Text("\(n / 60) \(l.t("min", "分钟"))").tag(n)
+                    } else {
+                        Text("\(n) \(suffix)").tag(n)
+                    }
                 }
             }.labelsHidden().frame(width: 115)
         }

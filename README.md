@@ -1,6 +1,6 @@
 # diskhound
 
-Native macOS disk headroom watchdog, usage trajectory tracker, and cleanup playbook runner — built for Mac mini half-servers and GitHub Self-Hosted Runners.
+Diskhound monitors free space on macOS, charts changes over time and runs individual cleanup recipes.
 
 ## Repository Layout
 
@@ -26,6 +26,10 @@ diskhound/
   - `~/.config/diskhound/recipes.toml`
   - `~/Library/Application Support/diskhound/history.db` (auto-pruned at 90 days)
 
+## Watched folders
+
+Diskhound starts with Downloads, Trash, Desktop and Movies. Use **Settings → Folders** to grant access, skip a folder or add your own. Skipped folders stay out of app scans. Existing custom folder lists are preserved. See the [macOS guide](docs/experience.md) for permissions, keyboard shortcuts and CLI behavior.
+
 ## Quick Start (with mise)
 
 ```bash
@@ -36,18 +40,18 @@ mise run menu           # Interactive task picker (gum)
 
 ### Common Tasks
 
-| Task | Description |
-| --- | --- |
-| `mise run macos:dev` | Build debug binaries, assemble dev `Diskhound.app` in `macos/.build/`, restart, and launch it |
-| `mise run macos:build` | Build macOS app and CLI (release) |
-| `mise run macos:build:debug` | Build macOS app and CLI (debug) |
-| `mise run macos:test` | Run macOS SwiftPM tests |
-| `mise run macos:clean` | Remove `macos/.build` and `macos/dist` |
-| `mise run macos:install` | Build release bundle and install `/Applications/Diskhound.app` + `~/.local/bin/diskhound` |
-| `mise run macos:cli -- status` | Run the `diskhound` CLI with arguments |
-| `mise run website:dev` | Start the website placeholder dev server (`http://localhost:4321`) |
-| `mise run website:build` | Build the website placeholder into `website/dist` |
-| `mise run website:clean` | Remove `website/dist` |
+| Task                           | Description                                                                                   |
+| ------------------------------ | --------------------------------------------------------------------------------------------- |
+| `mise run macos:dev`           | Build debug binaries, assemble dev `Diskhound.app` in `macos/.build/`, restart, and launch it |
+| `mise run macos:build`         | Build macOS app and CLI (release)                                                             |
+| `mise run macos:build:debug`   | Build macOS app and CLI (debug)                                                               |
+| `mise run macos:test`          | Run macOS SwiftPM tests                                                                       |
+| `mise run macos:clean`         | Remove `macos/.build` and `macos/dist`                                                        |
+| `mise run macos:install`       | Build release bundle and install `/Applications/Diskhound.app` + `~/.local/bin/diskhound`     |
+| `mise run macos:cli -- status` | Run the `diskhound` CLI with arguments                                                        |
+| `mise run website:dev`         | Start the website placeholder dev server (`http://localhost:4321`)                            |
+| `mise run website:build`       | Build the website placeholder into `website/dist`                                             |
+| `mise run website:clean`       | Remove `website/dist`                                                                         |
 
 You can also run `./macos/scripts/install.sh` directly without `mise`.
 
@@ -65,7 +69,7 @@ diskhound config                  # Show config & DB paths
 
 ## Wiring into `beep`
 
-Edit `~/.config/diskhound/config.toml` (or set it in **Diskhound → Settings → Command Hook**):
+Edit `~/.config/diskhound/config.toml` (or set it in **Diskhound → Settings → Alerts → Channels**):
 
 ```toml
 [alerts]

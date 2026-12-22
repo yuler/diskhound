@@ -238,7 +238,6 @@ final class AppState {
             self.level = result.level
             let watched = Set(config.watchedDirectories.map(\.id))
             self.directoryDeltas = result.directoryDeltas.filter { watched.contains($0.id) }
-            self.lastError = nil
             updateDockIcon()
             reloadHistory()
         } catch {
@@ -273,7 +272,9 @@ final class AppState {
     }
 
     var topDirectories: [DirectoryDelta] {
-        Array(directoryDeltas.filter { $0.status == .available && allowedPaths.contains($0.path) }.prefix(3))
+        let allowed = allowedPaths
+        let available = directoryDeltas.filter { $0.status == .available && allowed.contains($0.path) }
+        return Array(available.sorted { $0.hasBaseline && !$1.hasBaseline }.prefix(3))
     }
 
     func saveConfig(_ newConfig: DiskhoundConfig) {
