@@ -40,18 +40,18 @@ mise run menu           # Interactive task picker (gum)
 
 ### Common Tasks
 
-| Task                           | Description                                                                                   |
-| ------------------------------ | --------------------------------------------------------------------------------------------- |
-| `mise run macos:dev`           | Build debug binaries, assemble dev `Diskhound.app` in `macos/.build/`, restart, and launch it |
-| `mise run macos:build`         | Build macOS app and CLI (release)                                                             |
-| `mise run macos:build:debug`   | Build macOS app and CLI (debug)                                                               |
-| `mise run macos:test`          | Run macOS SwiftPM tests                                                                       |
-| `mise run macos:clean`         | Remove `macos/.build` and `macos/dist`                                                        |
-| `mise run macos:install`       | Build release bundle and install `/Applications/Diskhound.app` + `~/.local/bin/diskhound`     |
-| `mise run macos:cli -- status` | Run the `diskhound` CLI with arguments                                                        |
-| `mise run website:dev`         | Start the website placeholder dev server (`http://localhost:4321`)                            |
-| `mise run website:build`       | Build the website placeholder into `website/dist`                                             |
-| `mise run website:clean`       | Remove `website/dist`                                                                         |
+| Task                           | Description                                                                                                    |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `mise run macos:dev`           | Build debug binaries, assemble dev `Diskhound.app` in `macos/.build/`, restart, and launch it                  |
+| `mise run macos:build`         | Build macOS app and CLI (release)                                                                              |
+| `mise run macos:build:debug`   | Build macOS app and CLI (debug)                                                                                |
+| `mise run macos:test`          | Run macOS SwiftPM tests                                                                                        |
+| `mise run macos:clean`         | Remove `macos/.build` and `macos/dist`                                                                         |
+| `mise run macos:install`       | Build release bundle, install `/Applications/Diskhound.app` + `~/.local/bin/diskhound`, then launch or restart |
+| `mise run macos:cli -- status` | Run the `diskhound` CLI with arguments                                                                         |
+| `mise run website:dev`         | Start the website placeholder dev server (`http://localhost:4321`)                                             |
+| `mise run website:build`       | Build the website placeholder into `website/dist`                                                              |
+| `mise run website:clean`       | Remove `website/dist`                                                                                          |
 
 You can also run `./macos/scripts/install.sh` directly without `mise`.
 
