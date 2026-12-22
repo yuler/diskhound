@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>05 · Diskhound 小窗</title>
+<link rel="icon" href="../../website/public/favicon-32x32.png">
+<link rel="stylesheet" href="../_board/board.css">
+<link rel="stylesheet" href="screens.css">
+<body>
+<script src="screens/helpers.js"></script>
+<script src="screens/home.js"></script>
+<script src="screens/tray.js"></script>
+<script src="screens/cleanups.js"></script>
+<script src="screens/settings.js"></script>
+<script src="screens.js"></script>
+<script src="demo.js"></script>
+<script>
+if (!demo) {
+  const script = document.createElement('script')
+  script.src = '../_board/board.js'
+  document.body.append(script)
+}
+</script>
+</body>
+</html>
