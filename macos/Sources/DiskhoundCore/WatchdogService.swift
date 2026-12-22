@@ -17,8 +17,6 @@ public final class WatchdogService: @unchecked Sendable {
 
     private let lock = NSLock()
     private var lastDirectoryScanTime: Date?
-    private var lastHardAvailableBytes: Int64?
-    private var lastSpike: Date?
     private var lastPruneTime: Date?
 
     public init(paths: DiskhoundPaths = .default) throws {
@@ -31,9 +29,11 @@ public final class WatchdogService: @unchecked Sendable {
     public func performTick(
         forceDirectoryScan: Bool = false,
         evaluateAlerts: Bool = true,
+        allowedPaths: Set<String>? = nil,
         localNotifier: (@Sendable (String, String) -> Void)? = nil
     ) async throws -> WatchdogTickResult {
         let config = configStore.loadConfig()
+        let watched = config.watchedDirectories.filter { allowedPaths?.contains($0.path) ?? true }
         let snapshot = try DiskMetrics.sample(volumePath: config.volumePath)
         try historyStore.recordDiskSnapshot(snapshot)
 
@@ -43,7 +43,7 @@ public final class WatchdogService: @unchecked Sendable {
             config: config
         )
 
-        var deltas = (try? historyStore.fetchDirectoryDeltas(lookbackHours: 24.0)) ?? []
+        var deltas = currentDeltas(for: watched)
         let level = AlertEvaluator.classify(
             hardAvailableGB: snapshot.hardAvailableGB,
             warningGB: config.warningGB,
@@ -75,21 +75,13 @@ public final class WatchdogService: @unchecked Sendable {
                     localNotifier: localNotifier
                 )
                 outcome = res
-                try? historyStore.recordAlertEvent(AlertRecord(
-                    timestamp: snapshot.timestamp,
-                    level: decision.isRecovery ? "recovery" : decision.level.rawValue,
-                    title: payload.title,
-                    body: payload.body,
-                    delivered: res.delivered,
-                    errorMessage: res.errors.isEmpty ? nil : res.errors.joined(separator: "; ")
-                ))
             }
         }
 
         if shouldScanDirs {
-            let samples = DirectoryScanner.scan(entries: config.watchedDirectories, timestamp: snapshot.timestamp)
+            let samples = DirectoryScanner.scan(entries: watched, timestamp: snapshot.timestamp)
             try historyStore.recordDirectorySamples(samples)
-            deltas = try historyStore.fetchDirectoryDeltas()
+            deltas = currentDeltas(for: watched)
         }
 
         pruneIfNeeded(retentionDays: config.retentionDays, now: snapshot.timestamp)
@@ -104,12 +96,18 @@ public final class WatchdogService: @unchecked Sendable {
         )
     }
 
+    public func currentDeltas(for directories: [WatchedDirectory]) -> [DirectoryDelta] {
+        let ids = Set(directories.map(\.id))
+        return ((try? historyStore.fetchDirectoryDeltas()) ?? []).filter { ids.contains($0.id) }
+    }
+
     public func sendTestAlert(
+        allowedPaths: Set<String>? = nil,
         localNotifier: (@Sendable (String, String) -> Void)? = nil
     ) async throws -> (AlertPayload, DispatchOutcome) {
         let config = configStore.loadConfig()
         let snapshot = try DiskMetrics.sample(volumePath: config.volumePath)
-        let deltas = (try? historyStore.fetchDirectoryDeltas(lookbackHours: 24.0)) ?? []
+        let deltas = currentDeltas(for: config.watchedDirectories.filter { allowedPaths?.contains($0.path) ?? true })
         let level = AlertEvaluator.classify(
             hardAvailableGB: snapshot.hardAvailableGB,
             warningGB: config.warningGB,
@@ -128,14 +126,6 @@ public final class WatchdogService: @unchecked Sendable {
             config: config,
             localNotifier: localNotifier
         )
-        try? historyStore.recordAlertEvent(AlertRecord(
-            timestamp: Date(),
-            level: "test",
-            title: payload.title,
-            body: payload.body,
-            delivered: outcome.delivered,
-            errorMessage: outcome.errors.isEmpty ? nil : outcome.errors.joined(separator: "; ")
-        ))
         return (payload, outcome)
     }
 
@@ -143,28 +133,9 @@ public final class WatchdogService: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        defer {
-            lastHardAvailableBytes = snapshot.hardAvailableBytes
-        }
-
         if force || lastDirectoryScanTime == nil {
             lastDirectoryScanTime = snapshot.timestamp
             return true
-        }
-
-        // Sudden drop trigger (> suddenDropMB since previous sample)
-        if let prev = lastHardAvailableBytes {
-            let dropBytes = prev - snapshot.hardAvailableBytes
-            if dropBytes >= Int64(config.suddenDropMB) * 1_048_576 {
-                if snapshot.timestamp.timeIntervalSince(lastSpike ?? .distantPast) >= Double(config.cooldownMinutes) * 60 {
-                    lastSpike = snapshot.timestamp
-                    try? historyStore.recordAlertEvent(AlertRecord(timestamp: snapshot.timestamp,
-                        level: "spike", title: snapshot.volumePath, body: ByteFormatting.signedDelta(-dropBytes),
-                        delivered: true, errorMessage: nil))
-                }
-                lastDirectoryScanTime = snapshot.timestamp
-                return true
-            }
         }
 
         if let lastScan = lastDirectoryScanTime,

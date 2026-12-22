@@ -3,339 +3,159 @@ import Charts
 import DiskhoundCore
 
 struct OverviewView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @State private var hoveredSample: DiskSnapshot?
-    @State var interval: ClosedRange<Date>?
-    @State var selectedDeltas: [DirectoryDelta]?
-    @State private var live = false
     @Bindable var appState: AppState
-
-    private var eventsInRange: [AlertRecord] {
-        guard let first = appState.historySamples.first, let last = appState.historySamples.last else { return [] }
-        return Array(appState.recentAlerts.filter { $0.timestamp >= first.timestamp && $0.timestamp <= last.timestamp }.prefix(50))
-    }
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let t = ThemeTokens.vercel(for: colorScheme)
-
-        HStack(alignment: .top, spacing: 14) {
-            leftSummaryCard(t)
-                .frame(width: 236)
-
-            VStack(spacing: 14) {
-                trajectoryCard(t)
-                watchedDirsCard(t)
-                    .frame(height: 190)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(t.win)
-        .environment(\.scanFeedback, appState.scanFeedback)
-        .task(id: appState.historySamples.last?.timestamp) {
-            guard let last = appState.historySamples.last else { live = false; return }
-            let remaining = Double(appState.config.sampleIntervalSeconds) * 2 + last.timestamp.timeIntervalSinceNow
-            live = remaining > 0
-            guard live else { return }
-            try? await Task.sleep(for: .seconds(remaining))
-            if !Task.isCancelled { live = false }
-        }
-    }
-
-    private func leftSummaryCard(_ t: ThemeTokens) -> some View {
         let l = appState.l10n
-        return VercelCard(padding: EdgeInsets(top: 15, leading: 17, bottom: 15, trailing: 17)) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 7) {
-                    StatusDotView(level: appState.level)
-                    Text(l.t("Disk Headroom", "磁盘余量"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .tracking(-0.2)
-                        .foregroundStyle(t.fg)
-                    Spacer()
-                }
-
-                Spacer(minLength: 0)
-
-                // Ring stage
-                VStack(spacing: 8) {
-                    if let snap = appState.snapshot {
-                        HeadroomRingView(
-                            usedRatio: snap.usedPercentage / 100.0,
-                            valueText: appState.formatCompact(snap.hardAvailableBytes),
-                            subtitle: l.t("Hard Free", "真实可用"),
-                            size: 108
-                        )
-                        HStack(spacing: 4) {
-                            Text(l.alertLevel(appState.level))
-                            Text(l.t("· Volume", "· 卷"))
-                            Text(snap.volumePath)
-                                .font(.system(size: 11, design: .monospaced))
-                        }
-                        .font(.system(size: 11))
-                        .foregroundStyle(t.dim)
-                    } else {
-                        HeadroomRingView(usedRatio: 0.1, valueText: "--", subtitle: l.t("Sampling", "采样中"), size: 108)
-                        Text(l.t("Sampling volume...", "正在采样卷..."))
-                            .font(.system(size: 11))
-                            .foregroundStyle(t.dim)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-
-                Spacer(minLength: 0)
-
-                if let forecast = appState.forecast {
-                    let hours = String(format: "%.0f", max(1, forecast.hoursRemaining))
-                    Text(l.t("About \(hours) h to critical", "预计约 \(hours) 小时触及红线"))
-                        .font(.caption).foregroundStyle(t.warn)
-                        .help(String(format: "24h · %.2f GB/h", forecast.hourlyLossGB))
-                }
-
-                // Used capacity bar
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(l.t("Used Capacity", "已用容量"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(t.dim)
-                        Spacer()
-                        if let snap = appState.snapshot {
-                            HStack(spacing: 3) {
-                                Text(String(format: "%.1f%%", snap.usedPercentage))
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(t.fg)
-                                Text(l.t("of \(appState.formatCompact(snap.totalBytes))", "共 \(appState.formatCompact(snap.totalBytes))"))
-                                    .foregroundStyle(t.dim)
-                            }
-                            .font(.system(size: 11))
-                            .monospacedDigit()
-                        } else {
-                            Text("--")
-                                .font(.system(size: 11))
-                                .foregroundStyle(t.dim)
-                        }
-                    }
-                    HairlineProgressBar(progress: (appState.snapshot?.usedPercentage ?? 0) / 100.0)
-                }
-
-                // Hairline KV metrics
+        let t = ThemeTokens.vercel(for: scheme)
+        HStack(spacing: 10) {
+            VercelCard {
                 VStack(spacing: 0) {
-                    HairlineDivider()
-                        .padding(.bottom, 6)
-
-                    kvRow(l.t("Purgeable", "可清除")) {
-                        Text(appState.snapshot.map { appState.formatHuman($0.purgeableBytes) } ?? "--")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(t.fg)
+                    HStack {
+                        StatusDotView(level: appState.level)
+                        Text(l.t("Disk space", "磁盘余量")).font(.system(size: 14, weight: .semibold))
+                        Spacer()
                     }
-                    HairlineDivider()
-                    kvRow(l.t("Redline", "红线")) {
-                        HStack(spacing: 3) {
-                            Text("\(Int(appState.config.warningGB))G")
-                                .foregroundStyle(t.warn)
-                            Text("/")
-                                .foregroundStyle(t.dim)
-                            Text("\(Int(appState.config.criticalGB))G")
-                                .foregroundStyle(t.crit)
-                        }
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .monospacedDigit()
-                    }
-                    HairlineDivider()
-                    kvRow(l.t("Last Sample", "最近采样")) {
-                        Text(appState.snapshot?.timestamp.formatted(date: .omitted, time: .standard) ?? "--")
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(t.dim)
-                    }
-                }
-            }
-            .frame(maxHeight: .infinity)
-        }
-    }
-
-    private func kvRow<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
-        HStack {
-            KickerText(label)
-            Spacer()
-            value()
-        }
-        .padding(.vertical, 7)
-    }
-
-    private func trajectoryCard(_ t: ThemeTokens) -> some View {
-        let l = appState.l10n
-        return VercelCard(padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(l.t("Trajectory", "趋势"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(t.fg)
                     Spacer()
-                    if let sample = hoveredSample {
-                        Text(sample.timestamp.formatted(.dateTime.month().day().hour().minute()) + " · " + appState.formatCompact(sample.hardAvailableBytes))
-                            .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                    } else if live {
-                        Label(l.t("Live", "实时"), systemImage: "circle.fill")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.green)
-                    }
-                    VercelSegmentedControl(
-                        items: TrajectoryRange.allCases,
-                        selection: $appState.selectedRange,
-                        title: \.rawValue,
-                        compact: true
-                    )
-                    .onChange(of: appState.selectedRange) { _, _ in
-                        interval = nil
-                        hoveredSample = nil
-                        appState.reloadHistory()
-                    }
+                    CapacityRing(appState: appState, size: 106)
+                    Text(volumeName).font(.system(size: 11)).foregroundStyle(t.dim)
+                        .lineLimit(1).padding(.top, 10)
+                    Spacer()
+                    CapacityDetails(appState: appState)
+                    HairlineDivider().padding(.vertical, 10)
+                    HStack {
+                        Text(l.t("Last sample", "上次采样")).foregroundStyle(t.dim)
+                        Spacer()
+                        if let date = appState.snapshot?.timestamp {
+                            Text(date.formatted(date: .omitted, time: .standard)).monospacedDigit()
+                        }
+                    }.font(.system(size: 11))
                 }
-
-                if appState.historySamples.isEmpty {
-                    VStack(spacing: 6) {
-                        Image(systemName: "chart.xyaxis.line")
-                            .font(.system(size: 20))
-                            .foregroundStyle(t.dim)
-                        Text(l.t("No trajectory samples yet", "暂无趋势采样记录"))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(t.fg)
-                        Text(l.t("Recorded automatically every \(appState.config.sampleIntervalSeconds)s", "每 \(appState.config.sampleIntervalSeconds) 秒自动记录一次"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(t.dim)
+            }.frame(width: 191)
+            VStack(spacing: 10) {
+                TrendView(appState: appState).frame(height: 187)
+                VercelCard(padding: EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14)) {
+                    DirectoryCard(appState: appState) {
+                        appState.settingsSection = .directories
+                        appState.selectedTab = .settings
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 142, maxHeight: .infinity)
-                } else {
-                    Chart {
-                        ForEach(appState.historySamples, id: \.timestamp) { sample in
-                            AreaMark(
-                                x: .value("Time", sample.timestamp),
-                                y: .value("Available GB", sample.hardAvailableGB)
-                            )
-                            .foregroundStyle(t.chartFill)
-
-                            LineMark(
-                                x: .value("Time", sample.timestamp),
-                                y: .value("Available GB", sample.hardAvailableGB)
-                            )
-                            .foregroundStyle(t.chartStroke)
-                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        }
-
-                        ForEach(eventsInRange) { event in
-                            RuleMark(x: .value("Event", event.timestamp))
-                                .foregroundStyle(event.level.hasPrefix("cleanup.") ? Color.green.opacity(0.5) : Color.orange.opacity(0.5))
-                                .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                        }
-                        if let interval {
-                            RectangleMark(xStart: .value("Start", interval.lowerBound),
-                                          xEnd: .value("End", interval.upperBound))
-                                .foregroundStyle(Color.accentColor.opacity(0.12))
-                        }
-                        if let sample = hoveredSample ?? appState.historySamples.last {
-                            if hoveredSample != nil {
-                                RuleMark(x: .value("Time", sample.timestamp))
-                                    .foregroundStyle(t.dim)
-                                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            }
-                            PointMark(x: .value("Time", sample.timestamp), y: .value("Available GB", sample.hardAvailableGB))
-                                .symbol {
-                                    SampleMarker(color: t.chartStroke, live: live && hoveredSample == nil)
-                                }
-                        }
-
-                        RuleMark(y: .value("Warning", appState.config.warningGB))
-                            .foregroundStyle(t.warn)
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                            .annotation(position: .top, alignment: .trailing) {
-                                Text(l.t("Warn \(Int(appState.config.warningGB))G", "警告 \(Int(appState.config.warningGB))G"))
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(t.warn)
-                            }
-
-                        RuleMark(y: .value("Critical", appState.config.criticalGB))
-                            .foregroundStyle(t.crit)
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                    }
-                    .task(id: interval) {
-                        guard let interval, let store = appState.service?.historyStore else {
-                            selectedDeltas = nil
-                            return
-                        }
-                        try? await Task.sleep(for: .milliseconds(110))
-                        guard !Task.isCancelled else { return }
-                        let values = await Task.detached(priority: .userInitiated) {
-                            try? store.fetchDirectoryDeltas(
-                                lookbackHours: interval.upperBound.timeIntervalSince(interval.lowerBound) / 3600,
-                                until: interval.upperBound)
-                        }.value
-                        if !Task.isCancelled { selectedDeltas = values }
-                    }
-                    .chartOverlay { proxy in
-                        GeometryReader { geometry in
-                            Rectangle().fill(.clear).contentShape(Rectangle())
-                                .gesture(DragGesture(minimumDistance: 4).onChanged { drag in
-                                    guard let anchor = proxy.plotFrame else { return }
-                                    let frame = geometry[anchor]
-                                    guard let start: Date = proxy.value(atX: drag.startLocation.x - frame.minX),
-                                          let end: Date = proxy.value(atX: drag.location.x - frame.minX) else { return }
-                                    interval = min(start, end)...max(start, end)
-                                })
-                                .onContinuousHover { phase in
-                                    guard case .active(let point) = phase,
-                                          let anchor = proxy.plotFrame,
-                                          geometry[anchor].contains(point),
-                                          let date: Date = proxy.value(atX: point.x - geometry[anchor].minX)
-                                    else { hoveredSample = nil; return }
-                                    hoveredSample = nearestSample(to: date)
-                                }
-                        }
-                    }
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: appState.historySamples.last?.timestamp)
-                    .chartYAxis {
-                        AxisMarks(position: .leading) { value in
-                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.7))
-                                .foregroundStyle(t.line)
-                            AxisValueLabel {
-                                if let gb = value.as(Double.self) {
-                                    Text("\(Int(gb))G")
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                        .foregroundStyle(t.dim)
-                                }
-                            }
-                        }
-                    }
-                    .chartXAxis {
-                        AxisMarks { _ in
-                            AxisValueLabel()
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(t.dim)
-                        }
-                    }
-                    .frame(minHeight: 142, maxHeight: .infinity)
                 }
             }
         }
     }
 
-    // HistoryStore returns samples in ascending timestamp order.
-    private func nearestSample(to date: Date) -> DiskSnapshot? {
-        let samples = appState.historySamples
-        var low = 0
-        var high = samples.count
-        while low < high {
-            let mid = (low + high) / 2
-            if samples[mid].timestamp < date { low = mid + 1 } else { high = mid }
+    private var volumeName: String {
+        let path = appState.config.volumePath
+        let name = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeNameKey]).volumeName
+        return [name, path].compactMap { $0 }.joined(separator: "   ")
+    }
+}
+
+struct CapacityRing: View {
+    let appState: AppState
+    let size: CGFloat
+    var body: some View {
+        HeadroomRingView(usedRatio: (appState.snapshot?.usedPercentage ?? 0) / 100,
+                         valueText: appState.menuBarTitle, subtitle: appState.l10n.t("Free space", "可用空间"),
+                         size: size)
+    }
+}
+
+struct CapacityDetails: View {
+    let appState: AppState
+    var compact = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let t = ThemeTokens.vercel(for: scheme)
+        let l = appState.l10n
+        let snap = appState.snapshot
+        VStack(spacing: compact ? 5 : 8) {
+            HStack {
+                Text(l.t("Used", "已用")).foregroundStyle(t.dim)
+                Spacer(minLength: 1)
+                if let snap {
+                    Text(String(format: "%.1f%% · %@", snap.usedPercentage, appState.formatHuman(snap.totalBytes)))
+                }
+            }
+            HairlineProgressBar(progress: (snap?.usedPercentage ?? 0) / 100)
+            HStack {
+                Text(l.t("Purgeable", "可清除")).foregroundStyle(t.dim)
+                Spacer()
+                Text(snap.map { appState.formatHuman($0.purgeableBytes) } ?? "—")
+            }
+            HStack(spacing: 3) {
+                Text(l.t("Warn / Crit", "警告 / 严重")).foregroundStyle(t.dim)
+                Spacer(minLength: 1)
+                Text(appState.formatCompact(ByteFormatting.fromGB(appState.config.warningGB))).foregroundStyle(t.warn)
+                Text("/")
+                Text(appState.formatCompact(ByteFormatting.fromGB(appState.config.criticalGB))).foregroundStyle(t.crit)
+            }
         }
-        return samples[max(0, low - 1)..<min(samples.count, low + 1)].min {
-            abs($0.timestamp.timeIntervalSince(date)) < abs($1.timestamp.timeIntervalSince(date))
+        .font(.system(size: compact ? 10 : 11)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+    }
+}
+
+private struct TrendView: View {
+    @Bindable var appState: AppState
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var drawn = false
+
+    var body: some View {
+        let t = ThemeTokens.vercel(for: scheme)
+        let l = appState.l10n
+        VercelCard(padding: EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14)) {
+            VStack(spacing: 6) {
+                HStack {
+                    Text(l.t("Free space", "可用空间")).font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    VercelSegmentedControl(items: TrajectoryRange.allCases, selection: $appState.selectedRange,
+                                           title: { $0.rawValue }, compact: true)
+                }
+                if appState.historySamples.count < 2 {
+                    Text(l.t("Waiting for the next sample", "等待下一次采样"))
+                        .foregroundStyle(t.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    plot(t)
+                        .mask(alignment: .leading) {
+                            Rectangle().scaleEffect(x: drawn || reduced ? 1 : 0, anchor: .leading)
+                        }
+                        .onAppear { withAnimation(.easeOut(duration: 1.2)) { drawn = true } }
+                }
+            }
+        }
+        .onChange(of: appState.selectedRange) { appState.reloadHistory() }
+    }
+
+    private func plot(_ t: ThemeTokens) -> some View {
+        Chart(appState.historySamples, id: \.timestamp) { sample in
+            let x = PlottableValue.value("Time", sample.timestamp)
+            let y = PlottableValue.value(appState.unit, Double(sample.hardAvailableBytes) / appState.displayUnit)
+            AreaMark(x: x, y: y).foregroundStyle(LinearGradient(colors: [t.fg.opacity(0.15), .clear],
+                                                               startPoint: .top, endPoint: .bottom))
+            LineMark(x: x, y: y).foregroundStyle(t.fg).lineStyle(StrokeStyle(lineWidth: 2))
+            if sample.timestamp == appState.historySamples.last?.timestamp {
+                PointMark(x: x, y: y).foregroundStyle(t.fg).symbolSize(40)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine().foregroundStyle(t.line)
+                AxisValueLabel { if let n = value.as(Double.self) {
+                    Text("\(n, format: .number.precision(.fractionLength(0...1))) \(appState.unit)")
+                }}
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                AxisValueLabel { if let date = value.as(Date.self) {
+                    Text(appState.selectedRange == .day
+                         ? date.formatted(date: .omitted, time: .shortened)
+                         : date.formatted(.dateTime.month(.defaultDigits).day()))
+                }}
+            }
         }
     }
 }

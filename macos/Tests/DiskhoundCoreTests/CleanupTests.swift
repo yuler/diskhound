@@ -43,19 +43,4 @@ final class CleanupTests: XCTestCase {
         XCTAssertLessThan(stopped.durationSeconds, 4)
         XCTAssertEqual(stopped.stdout, "")
     }
-
-    func testTrashUpgradeAndExplicitRemoval() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = DiskhoundPaths(configDirectory: dir, dataDirectory: dir)
-        let store = ConfigStore(paths: paths)
-        var legacy = DiskhoundConfig()
-        XCTAssertEqual(legacy.watchedDirectories.removeLast().path, "~/.Trash")
-        try store.saveConfig(legacy)
-        XCTAssertEqual(store.loadConfig(), legacy)
-        let text = try String(contentsOf: paths.configFile, encoding: .utf8)
-        try text.replacingOccurrences(of: "watched_defaults_version = 2\n", with: "")
-            .write(to: paths.configFile, atomically: true, encoding: .utf8)
-        XCTAssertEqual(store.loadConfig().watchedDirectories, DiskhoundConfig.defaultWatchedDirectories)
-    }
 }

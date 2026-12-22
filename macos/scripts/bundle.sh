@@ -40,6 +40,12 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'PLIST'
     <string>14.0</string>
     <key>LSUIElement</key>
     <false/>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Monitor the size of your Downloads folder to show disk usage changes.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Monitor the size of your Desktop folder to show disk usage changes.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Measure watched folders in Documents to show disk usage changes.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

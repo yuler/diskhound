@@ -3,7 +3,6 @@ import AppKit
 import DiskhoundCore
 
 /// Vercel Monochrome Hairline design tokens extracted 1:1 from prototypes/01-liquid-glass/screens.css.
-/// Designed so additional palettes (Linear, Apple, Notion, Cursor, Grok) can be added later cleanly.
 struct ThemeTokens {
     let win: Color
     let surface: Color
@@ -11,81 +10,59 @@ struct ThemeTokens {
     let fg: Color
     let dim: Color
     let line: Color
-    let lineStrong: Color
     let btnBg: Color
     let btnFg: Color
     let btnSecBg: Color
     let btnSecFg: Color
     let btnSecLine: Color
     let accent: Color
-    let accentSoft: Color
-    let chartStroke: Color
-    let chartFill: Color
     let track: Color
     let fill: Color
-    let codeBg: Color
     let warn: Color
-    let warnSoft: Color
     let crit: Color
-    let critSoft: Color
 
-    let radiusWin: CGFloat = 10
-    let radiusCard: CGFloat = 8
-    let radiusBtn: CGFloat = 6
+    let radiusCard: CGFloat = 10
+    let radiusBtn: CGFloat = 7
 
     static func vercel(for colorScheme: ColorScheme) -> ThemeTokens {
         switch colorScheme {
         case .dark:
             return ThemeTokens(
-                win: Color(hex: 0x0A0A0A),
-                surface: Color(hex: 0x111111),
-                surfaceStrong: Color(hex: 0x1A1A1A),
-                fg: Color(hex: 0xEDEDED),
-                dim: Color(hex: 0x888888),
-                line: Color.white.opacity(0.11),
-                lineStrong: Color.white.opacity(0.20),
+                win: Color(hex: 0x121212),
+                surface: Color(hex: 0x1C1C1C),
+                surfaceStrong: Color(hex: 0x3C3C3C),
+                fg: Color(hex: 0xEEEEEE),
+                dim: Color(hex: 0xA1A1A1),
+                line: Color(hex: 0x303030),
                 btnBg: Color.white,
                 btnFg: Color.black,
-                btnSecBg: Color(hex: 0x0A0A0A),
-                btnSecFg: Color(hex: 0xEDEDED),
+                btnSecBg: Color(hex: 0x242424),
+                btnSecFg: Color(hex: 0xEEEEEE),
                 btnSecLine: Color.white.opacity(0.16),
-                accent: Color(hex: 0xEDEDED),
-                accentSoft: Color.white.opacity(0.09),
-                chartStroke: Color(hex: 0xEDEDED),
-                chartFill: Color(hex: 0xEDEDED).opacity(0.07),
+                accent: Color(hex: 0xEEEEEE),
                 track: Color.white.opacity(0.12),
-                fill: Color(hex: 0xEDEDED),
-                codeBg: Color(hex: 0x050505),
-                warn: Color(hex: 0xF5A623),
-                warnSoft: Color(hex: 0xF5A623).opacity(0.14),
-                crit: Color(hex: 0xEE0000),
-                critSoft: Color(hex: 0xEE0000).opacity(0.14)
+                fill: Color(hex: 0xEEEEEE),
+                warn: Color(hex: 0xF7B955),
+                crit: Color(hex: 0xFF6868)
             )
         default:
             return ThemeTokens(
                 win: Color.white,
-                surface: Color(hex: 0xFAFAFA),
-                surfaceStrong: Color(hex: 0xF2F2F2),
-                fg: Color(hex: 0x171717),
-                dim: Color(hex: 0x666666),
-                line: Color.black.opacity(0.09),
-                lineStrong: Color.black.opacity(0.16),
-                btnBg: Color(hex: 0x171717),
+                surface: Color(hex: 0xF7F7F8),
+                surfaceStrong: Color(hex: 0xE8E8EB),
+                fg: Color(hex: 0x19191A),
+                dim: Color(hex: 0x626267),
+                line: Color(hex: 0xE1E1E3),
+                btnBg: Color(hex: 0x19191A),
                 btnFg: Color.white,
                 btnSecBg: Color.white,
-                btnSecFg: Color(hex: 0x171717),
+                btnSecFg: Color(hex: 0x19191A),
                 btnSecLine: Color.black.opacity(0.15),
-                accent: Color(hex: 0x171717),
-                accentSoft: Color.black.opacity(0.06),
-                chartStroke: Color(hex: 0x171717),
-                chartFill: Color.black.opacity(0.05),
+                accent: Color(hex: 0x19191A),
                 track: Color.black.opacity(0.09),
-                fill: Color(hex: 0x171717),
-                codeBg: Color(hex: 0xF5F5F5),
+                fill: Color(hex: 0x19191A),
                 warn: Color(hex: 0xAB570A),
-                warnSoft: Color(hex: 0xF5A623).opacity(0.12),
-                crit: Color(hex: 0xCA0000),
-                critSoft: Color(hex: 0xCA0000).opacity(0.08)
+                crit: Color(hex: 0xCA0000)
             )
         }
     }
@@ -130,12 +107,11 @@ struct VercelButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     var variant: VercelButtonVariant = .secondary
-    var compact: Bool = true
     var iconOnly: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         let t = ThemeTokens.vercel(for: colorScheme)
-        let height: CGFloat = compact ? 24 : 28
+        let height: CGFloat = 27
         let bg: Color = {
             switch variant {
             case .primary: return t.btnBg
@@ -157,10 +133,10 @@ struct VercelButtonStyle: ButtonStyle {
         }()
 
         configuration.label
-            .font(.system(size: compact ? 11 : 12, weight: variant == .primary ? .semibold : .medium))
+            .font(.system(size: 12, weight: variant == .primary ? .semibold : .medium))
             .foregroundStyle(fg)
             .frame(minWidth: iconOnly ? height : nil, minHeight: height)
-            .padding(.horizontal, iconOnly ? 0 : (compact ? 9 : 11))
+            .padding(.horizontal, iconOnly ? 0 : 9)
             .background(bg, in: RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous)
@@ -194,7 +170,7 @@ struct VercelSegmentedControl<Item: Hashable & Identifiable>: View {
                         .font(.system(size: compact ? 11 : 12, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? t.fg : t.dim)
                         .frame(height: compact ? 21 : 24)
-                        .padding(.horizontal, compact ? 9 : 11)
+                        .padding(.horizontal, compact ? 9 : 15)
                         .background {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous)
@@ -217,40 +193,6 @@ struct VercelSegmentedControl<Item: Hashable & Identifiable>: View {
     }
 }
 
-struct KickerText: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        let t = ThemeTokens.vercel(for: colorScheme)
-        Text(text.uppercased())
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(0.6)
-            .foregroundStyle(t.dim)
-    }
-}
-
-enum DiskVisualScale {
-    /// Maps raw used ratio [0, 1] to a visually expressive display ratio so high usage (e.g. 95%–99%)
-    /// retains a clearly visible empty gap on both circular rings and linear Used bars.
-    static func displayUsedRatio(for rawUsedRatio: Double) -> Double {
-        guard rawUsedRatio.isFinite else { return 0 }
-        if rawUsedRatio <= 0 { return 0 }
-        if rawUsedRatio >= 1.0 { return 1.0 }
-        let knee = 0.70
-        let maxNonFull = 0.86
-        if rawUsedRatio <= knee {
-            return max(0.04, rawUsedRatio)
-        }
-        let t = (rawUsedRatio - knee) / (1.0 - knee)
-        return knee + t * (maxNonFull - knee)
-    }
-}
-
 struct HeadroomRingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealed = false
@@ -262,7 +204,7 @@ struct HeadroomRingView: View {
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
-        let clamped = DiskVisualScale.displayUsedRatio(for: usedRatio)
+        let clamped = min(1, max(0, usedRatio))
         let lineWidth: CGFloat = size >= 100 ? 7 : 6
 
         ZStack {
@@ -281,7 +223,7 @@ struct HeadroomRingView: View {
                 Text(valueText)
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: valueText)
-                    .font(.system(size: size >= 100 ? 18 : 14, weight: .bold))
+                    .font(.system(size: size >= 100 ? 24 : 17, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(t.fg)
                     .lineLimit(1)
@@ -302,7 +244,7 @@ struct HairlineProgressBar: View {
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
-        let clamped = DiskVisualScale.displayUsedRatio(for: progress)
+        let clamped = min(1, max(0, progress))
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(t.track)
@@ -315,28 +257,10 @@ struct HairlineProgressBar: View {
     }
 }
 
-struct DeltaTagView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let text: String
-    let isGrowing: Bool
-
-    var body: some View {
-        let t = ThemeTokens.vercel(for: colorScheme)
-        Text(text)
-            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-            .monospacedDigit()
-            .foregroundStyle(isGrowing ? t.warn : t.dim)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(
-                isGrowing ? t.warnSoft : t.surfaceStrong,
-                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-            )
-    }
-}
-
 struct StatusDotView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @State private var pulsing = false
     let level: DiskAlertLevel
 
     var body: some View {
@@ -352,6 +276,9 @@ struct StatusDotView: View {
         Circle()
             .fill(color)
             .frame(width: 7, height: 7)
+            .opacity(pulsing && !reduceMotion ? 0.55 : 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 1.6).repeatForever(), value: pulsing)
+            .onAppear { pulsing = true }
     }
 }
 
@@ -375,13 +302,14 @@ struct AppLogoView: View {
 }
 
 struct VercelToggle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Binding var isOn: Bool
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
         Button {
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                 isOn.toggle()
             }
         } label: {

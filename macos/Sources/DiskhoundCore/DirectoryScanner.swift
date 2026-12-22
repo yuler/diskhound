@@ -61,13 +61,15 @@ public enum DirectoryScanner {
 
     public static func measurement(atPath path: String) -> (Int64, ScanStatus) {
         guard path.hasPrefix("/") else { return (0, .failed) }
-        if access(path, R_OK) != 0 {
+        // A metadata check can succeed even when macOS denies directory enumeration.
+        guard let directory = opendir(path) else {
             switch errno {
-            case ENOENT, ENOTDIR: return (0, .missing)
             case EACCES, EPERM: return (0, .denied)
+            case ENOENT, ENOTDIR: return (0, .missing)
             default: return (0, .failed)
             }
         }
+        closedir(directory)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/du")
         process.arguments = ["-sk", path]

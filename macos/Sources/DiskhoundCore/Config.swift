@@ -17,7 +17,6 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
     public var criticalGB: Double
     public var sampleIntervalSeconds: Int
     public var directoryScanIntervalSeconds: Int
-    public var suddenDropMB: Int
     public var cooldownMinutes: Int
     public var retentionDays: Int
     public var localNotificationsEnabled: Bool
@@ -34,7 +33,6 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
         criticalGB: Double = 5.0,
         sampleIntervalSeconds: Int = 60,
         directoryScanIntervalSeconds: Int = 600,
-        suddenDropMB: Int = 500,
         cooldownMinutes: Int = 30,
         retentionDays: Int = 90,
         localNotificationsEnabled: Bool = true,
@@ -47,7 +45,6 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
         self.criticalGB = criticalGB
         self.sampleIntervalSeconds = sampleIntervalSeconds
         self.directoryScanIntervalSeconds = directoryScanIntervalSeconds
-        self.suddenDropMB = suddenDropMB
         self.cooldownMinutes = cooldownMinutes
         self.retentionDays = retentionDays
         self.localNotificationsEnabled = localNotificationsEnabled
@@ -57,6 +54,14 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
     }
 
     public static let defaultWatchedDirectories: [WatchedDirectory] = [
+        WatchedDirectory(label: "Downloads", path: "~/Downloads"),
+        WatchedDirectory(label: "Trash", path: "~/.Trash"),
+        WatchedDirectory(label: "Desktop", path: "~/Desktop"),
+        WatchedDirectory(label: "Movies", path: "~/Movies"),
+    ]
+
+    // Match exact historical presets only. Never infer defaults from a subset.
+    static let legacyDirectories: [WatchedDirectory] = [
         WatchedDirectory(label: "Xcode DerivedData", path: "~/Library/Developer/Xcode/DerivedData"),
         WatchedDirectory(label: "CoreSimulator Devices", path: "~/Library/Developer/CoreSimulator/Devices"),
         WatchedDirectory(label: "User Caches", path: "~/Library/Caches"),
@@ -255,7 +260,6 @@ public final class ConfigStore: Sendable {
         if let sampling = doc.tables["sampling"] {
             if let v = sampling["interval_seconds"]?.intValue { cfg.sampleIntervalSeconds = max(10, v) }
             if let v = sampling["directory_interval_seconds"]?.intValue { cfg.directoryScanIntervalSeconds = max(60, v) }
-            if let v = sampling["sudden_drop_mb"]?.intValue { cfg.suddenDropMB = max(50, v) }
         }
         if let alerts = doc.tables["alerts"] {
             if let v = alerts["cooldown_minutes"]?.intValue { cfg.cooldownMinutes = max(1, v) }
@@ -270,9 +274,13 @@ public final class ConfigStore: Sendable {
                 return WatchedDirectory(label: label, path: path)
             }
         }
-        // Upgrade unmodified legacy defaults. Respect custom lists and explicit removals.
-        if doc.tables["general"]?["watched_defaults_version"] == nil,
-           cfg.watchedDirectories.elementsEqual(DiskhoundConfig.defaultWatchedDirectories.dropLast()) {
+        let version = doc.tables["general"]?["watched_defaults_version"]?.intValue
+        let legacy = DiskhoundConfig.legacyDirectories
+        if (version == 2 || version == 3) && doc.arrayTables["watched_directories"] == nil {
+            // An empty array of tables has no TOML header after removing the last folder.
+            cfg.watchedDirectories = []
+        } else if (version == nil || version == 2) && cfg.watchedDirectories == legacy
+                    || version == nil && cfg.watchedDirectories.elementsEqual(legacy.dropLast()) {
             cfg.watchedDirectories = DiskhoundConfig.defaultWatchedDirectories
         }
         return cfg
@@ -285,7 +293,7 @@ public final class ConfigStore: Sendable {
             "# Editable by hand or via Diskhound.app (changes stay in sync).",
             "",
             "[general]",
-            "watched_defaults_version = 2",
+            "watched_defaults_version = 3",
             "volume_path = \(TOMLCodec.quote(cfg.volumePath))",
             "retention_days = \(cfg.retentionDays)",
             "",
@@ -296,7 +304,6 @@ public final class ConfigStore: Sendable {
             "[sampling]",
             "interval_seconds = \(cfg.sampleIntervalSeconds)",
             "directory_interval_seconds = \(cfg.directoryScanIntervalSeconds)",
-            "sudden_drop_mb = \(cfg.suddenDropMB)",
             "",
             "[alerts]",
             "cooldown_minutes = \(cfg.cooldownMinutes)",

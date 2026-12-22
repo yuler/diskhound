@@ -1,21 +1,14 @@
 # Delivery and release plan
 
-Design Q11–13, Q23–27 and Q33–38. This document describes planned work. No release is triggered by this plan.
-
 ## Review sequence
 
-Use a dedicated worktree from freshly fetched origin/main per PR. Review the disposable HTML prototype before SwiftUI implementation. Keep the interactive experiments on the prototype branch. Verify swift test and swift build for each Swift change, run website checks for web edits and validate shell scripts and Actions separately.
+Compare the native window with [board 01](../prototypes/01-liquid-glass/). Run `swift test` and `swift build` in `macos/` for Swift changes.
 
-| PR  | Scope    | Acceptance check                                                                |
-| --- | -------- | ------------------------------------------------------------------------------- |
-| 01  | core     | Migrate a copy of old history, test failed reads, overlapping scans and wake.   |
-| 02  | macos    | Exercise native menus, Settings reuse, login item and keyboard focus.           |
-| 03  | macos    | Exercise tray links, sidebar collapse and overview in EN/ZH, light and dark.    |
-| 04  | explorer | Verify filters, time selection, drill-down cancellation and inaccessible paths. |
-| 05  | cleanups | Test duplicate targets, risky confirmation, stop, failure and measured changes. |
-| 06  | activity | Replay sparse, stable and spiky histories and check pruning and redaction.      |
-| 07  | design   | Check keyboard, VoiceOver, Reduce Motion, idle CPU and transitions.             |
-| 08  | release  | Dry-run two signed builds, upgrade paths, Pages retry and Homebrew install.     |
+- Verify old settings, custom folder lists, skipped permissions and retry after a denied scan.
+- Check Home and the menu bar with incomplete history, wake from sleep and threshold changes.
+- Run one disposable cleanup, check cancellation and failure, and edit a custom recipe.
+- Test both languages, system appearances, keyboard navigation, VoiceOver and Reduce Motion.
+- Dry-run two signed builds, upgrade paths, Pages retry and Homebrew install.
 
 ## Release contract
 

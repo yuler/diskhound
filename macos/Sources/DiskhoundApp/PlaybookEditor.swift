@@ -40,7 +40,7 @@ struct PlaybookEditorDraft: Identifiable {
             description: "",
             command: "",
             targetPathsText: "",
-            risk: .safe
+            risk: .caution
         )
     }
 
@@ -50,16 +50,8 @@ struct PlaybookEditorDraft: Identifiable {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanID: String = {
-            if !isNew { return id }
-            let slug = cleanName.lowercased()
-                .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-            return slug.isEmpty ? id : "custom-\(slug)"
-        }()
-
         return CleanupRecipe(
-            id: cleanID,
+            id: id,
             name: cleanName,
             description: description.trimmingCharacters(in: .whitespacesAndNewlines),
             command: command.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -82,119 +74,42 @@ struct PlaybookEditorSheet: View {
         !draft.command.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    @State private var deleting = false
+
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
         let l = l10n
-
-        VStack(alignment: .leading, spacing: 13) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(draft.isNew ? l.t("New Custom Playbook", "新建自定义方案") : l.t("Edit Playbook", "编辑方案"))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(t.fg)
-                Text(l.t("Writes directly to ~/.config/diskhound/recipes.toml", "直接写入 ~/.config/diskhound/recipes.toml"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(t.dim)
-            }
-
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    KickerText(l.t("Playbook Name", "方案名称"))
-                    TextField(l.t("e.g. pnpm Store Prune", "例如：pnpm 缓存清理"), text: $draft.name)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .background(t.codeBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(t.line, lineWidth: 1))
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    KickerText(l.t("Risk Level", "风险等级"))
-                    VercelSegmentedControl(
-                        items: CleanupRisk.allCases,
-                        selection: $draft.risk,
-                        title: { l.risk($0) },
-                        compact: true
-                    )
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                KickerText(l.t("Description", "描述"))
-                TextField(l.t("Short explanation of what gets cleaned", "简要说明清理内容"), text: $draft.description)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .padding(.horizontal, 9)
-                    .frame(height: 28)
-                    .background(t.codeBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(t.line, lineWidth: 1))
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                KickerText(l.t("Cleanup Command", "清理命令"))
-                TextField(l.t("e.g. pnpm store prune", "例如：pnpm store prune"), text: $draft.command)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .padding(.horizontal, 9)
-                    .frame(height: 28)
-                    .background(t.codeBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(t.line, lineWidth: 1))
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                KickerText(l.t("Target Paths for Size Estimate (optional, comma-separated)", "用于估算大小的目标路径（可选，逗号分隔）"))
-                TextField(l.t("e.g. ~/Library/pnpm/store", "例如：~/Library/pnpm/store"), text: $draft.targetPathsText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .padding(.horizontal, 9)
-                    .frame(height: 28)
-                    .background(t.codeBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(t.line, lineWidth: 1))
-            }
-
+        VStack(alignment: .leading, spacing: 11) {
+            Text(draft.isNew ? l.t("New cleanup", "新建方案") : l.t("Edit cleanup", "编辑方案"))
+                .font(.system(size: 14, weight: .semibold))
+            field(l.t("Name", "名称"), l.t("Cleanup name", "方案名称"), $draft.name)
+            field(l.t("Description", "说明"), l.t("What will change?", "描述清理内容"), $draft.description)
+            field(l.t("Custom command", "自定义命令"), l.t("Shell command", "输入清理命令"), $draft.command)
+            field(l.t("Target paths", "目标路径"), l.t("Optional, comma-separated", "可选，多个路径用逗号分隔"), $draft.targetPathsText)
             HStack {
-                if let onDelete {
-                    Button {
-                        onDelete()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 10.5))
-                            Text(l.t("Delete", "删除"))
-                        }
-                    }
-                    .buttonStyle(VercelButtonStyle(variant: .destructive, compact: true))
+                if onDelete != nil {
+                    Button(l.t("Delete", "删除")) { deleting = true }
+                        .buttonStyle(VercelButtonStyle(variant: .destructive))
                 }
-
                 Spacer()
-
-                HStack(spacing: 8) {
-                    Button(l.t("Cancel", "取消")) {
-                        onCancel()
-                    }
-                    .buttonStyle(VercelButtonStyle(variant: .secondary, compact: true))
-
-                    Button {
-                        onSave(draft.toRecipe())
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(l.t("Save Playbook", "保存方案"))
-                        }
-                    }
-                    .buttonStyle(VercelButtonStyle(variant: .primary, compact: true))
-                    .disabled(!canSave)
-                }
+                Button(l.t("Cancel", "取消"), action: onCancel)
+                    .buttonStyle(VercelButtonStyle()).keyboardShortcut(.cancelAction)
+                Button(l.t("Save", "保存")) { onSave(draft.toRecipe()) }
+                    .buttonStyle(VercelButtonStyle(variant: .primary)).disabled(!canSave)
+                    .keyboardShortcut(.defaultAction)
             }
-            .padding(.top, 4)
         }
-        .padding(20)
-        .frame(width: 520)
-        .background(t.win)
+        .font(.system(size: 12)).padding(20).frame(width: 384).background(t.win)
+        .alert(l.t("Delete this cleanup?", "删除此方案？"), isPresented: $deleting) {
+            Button(l.t("Delete", "删除"), role: .destructive) { onDelete?() }
+            Button(l.t("Cancel", "取消"), role: .cancel) {}
+        }
     }
-}
 
-extension CleanupRisk: Identifiable {
-    public var id: String { rawValue }
+    private func field(_ title: String, _ hint: String, _ value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).foregroundStyle(.secondary)
+            TextField(hint, text: value).textFieldStyle(.roundedBorder).accessibilityLabel(title)
+        }
+    }
 }
