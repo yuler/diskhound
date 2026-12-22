@@ -15,8 +15,15 @@ final class DiskhoundAppDelegate: NSObject, NSApplicationDelegate, UNUserNotific
     func applicationDidFinishLaunching(_ notification: Notification) {
         let showInDock = UserDefaults.standard.object(forKey: "dh.showInDock") as? Bool ?? true
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+        let savedTheme = UserDefaults.standard.string(forKey: "dh.appTheme").flatMap(AppTheme.init) ?? .system
+        NSApp.appearance = savedTheme.nsAppearance
         if Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().delegate = self
+        }
+        if showInDock {
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
     }
 
@@ -55,6 +62,7 @@ struct DiskhoundApp: App {
             .preferredColorScheme(appState.preferredColorScheme)
             .onAppear {
                 appDelegate.onReopen = { openDashboard() }
+                appState.applyAppearance()
             }
         } label: {
             Image(nsImage: DynamicIconRenderer.renderMenuBarCompositeImage(
@@ -72,6 +80,7 @@ struct DiskhoundApp: App {
                 .preferredColorScheme(appState.preferredColorScheme)
                 .onAppear {
                     appDelegate.onReopen = { openDashboard() }
+                    appState.applyAppearance()
                     appState.updateDockIcon(force: true)
                 }
         }

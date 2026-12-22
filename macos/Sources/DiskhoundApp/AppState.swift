@@ -35,6 +35,14 @@ public enum AppTheme: String, CaseIterable, Identifiable, Sendable {
         case .light: return .light
         }
     }
+
+    public var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .dark: return NSAppearance(named: .darkAqua)
+        case .light: return NSAppearance(named: .aqua)
+        }
+    }
 }
 
 public enum CapacityUnitMode: String, CaseIterable, Identifiable {
@@ -82,11 +90,12 @@ final class AppState {
     var selectedRange: TrajectoryRange = .day
     var isScanning: Bool = false
     var scanFeedback = 0
+    var hasAnimatedInitialLoad = false
 
     func manualScan() async {
         guard !isScanning else { return }
         scanFeedback += 1
-        await scanNow()
+        await scanNow(forceDirectories: true, userInitiated: true)
     }
     var lastError: String?
     var testAlertStatus: String?
@@ -95,7 +104,10 @@ final class AppState {
 
     // Persisted UI preferences
     var appTheme: AppTheme {
-        didSet { UserDefaults.standard.set(appTheme.rawValue, forKey: "dh.appTheme") }
+        didSet {
+            UserDefaults.standard.set(appTheme.rawValue, forKey: "dh.appTheme")
+            applyAppearance()
+        }
     }
     var preferredColorScheme: ColorScheme? { appTheme.colorScheme }
     var capacityUnitMode: CapacityUnitMode {
@@ -136,6 +148,7 @@ final class AppState {
         }
 
         updates.state = self
+        applyAppearance()
         applyDockVisibility()
         updateDockIcon(force: true)
 
@@ -150,6 +163,43 @@ final class AppState {
             startMonitoring()
         } catch {
             self.lastError = error.localizedDescription
+        }
+    }
+
+    func applyAppearance() {
+        guard let app = NSApp else { return }
+        let appearance = appTheme.nsAppearance
+        app.appearance = appearance
+        for window in app.windows {
+            window.appearance = appearance
+        }
+    }
+
+    func relaunchApp() {
+        let bundleURL = Bundle.main.bundleURL
+        guard bundleURL.pathExtension == "app" else {
+            lastError = l10n.t(
+                "Automatic relaunch is only available when running Diskhound.app.",
+                "自动重启仅在运行 Diskhound.app 时可用。"
+            )
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c",
+            "sleep 0.4; /usr/bin/open -n \"$1\"",
+            "_",
+            bundleURL.path,
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            NSApp.terminate(nil)
+        } catch {
+            lastError = l10n.t("Failed to relaunch Diskhound: ", "重启 Diskhound 失败：") + error.localizedDescription
         }
     }
 
@@ -217,49 +267,82 @@ final class AppState {
         wakeTask = Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification).map({ _ in () }) {
                 guard !Task.isCancelled else { break }
-                await self?.scanNow(forceDirectories: false)
+                await self?.scanNow(forceDirectories: false, userInitiated: false)
             }
         }
         monitorTask?.cancel()
         monitorTask = Task { [weak self] in
             guard let self else { return }
-            await self.scanNow(forceDirectories: true)
+            await self.scanNow(forceDirectories: true, userInitiated: false)
             while !Task.isCancelled {
                 let interval = max(10, self.config.sampleIntervalSeconds)
                 try? await Task.sleep(for: .seconds(interval))
                 if Task.isCancelled { break }
-                await self.scanNow(forceDirectories: false)
+                await self.scanNow(forceDirectories: false, userInitiated: false)
             }
         }
     }
 
-    private var pendingScan = false
+    private static let minRescanInterval: TimeInterval = 15
+    private var isSamplingInFlight = false
+    private var pendingForceScan = false
+    private var pendingUserInitiated = false
+    private var lastScanCompletedAt: Date?
     private var wakeTask: Task<Void, Never>?
 
-    func scanNow(forceDirectories: Bool = true) async {
-        if isScanning {
-            pendingScan = pendingScan || forceDirectories
+    func scanNow(forceDirectories: Bool = true, userInitiated: Bool = false) async {
+        if isSamplingInFlight {
+            if forceDirectories || userInitiated {
+                pendingForceScan = pendingForceScan || forceDirectories
+                pendingUserInitiated = pendingUserInitiated || userInitiated
+            }
             return
         }
-        repeat {
-            pendingScan = false
-            await sample(forceDirectories: forceDirectories || isScanning)
-        } while pendingScan
-        isScanning = false
+        if !userInitiated && !forceDirectories,
+           let last = lastScanCompletedAt,
+           Date().timeIntervalSince(last) < Self.minRescanInterval {
+            return
+        }
+
+        isSamplingInFlight = true
+        defer {
+            isSamplingInFlight = false
+            isScanning = false
+        }
+
+        var nextForce = forceDirectories
+        var nextUserInitiated = userInitiated
+
+        while true {
+            pendingForceScan = false
+            pendingUserInitiated = false
+            let showSpinner = nextUserInitiated || snapshot == nil
+            await sample(forceDirectories: nextForce, showSpinner: showSpinner)
+            lastScanCompletedAt = Date()
+
+            guard pendingForceScan || pendingUserInitiated else { break }
+            nextForce = pendingForceScan
+            nextUserInitiated = pendingUserInitiated
+        }
     }
 
-    private func sample(forceDirectories: Bool) async {
+    private func sample(forceDirectories: Bool, showSpinner: Bool) async {
         guard let service else { return }
-        isScanning = true
+        if showSpinner {
+            isScanning = true
+        }
+        let allowed = allowedPaths
 
         do {
             let notifier = Self.makeLocalNotifier()
-            let result = try await service.performTick(
-                forceDirectoryScan: forceDirectories,
-                evaluateAlerts: true,
-                allowedPaths: allowedPaths,
-                localNotifier: notifier
-            )
+            let result = try await Task.detached(priority: showSpinner ? .userInitiated : .utility) {
+                try await service.performTick(
+                    forceDirectoryScan: forceDirectories,
+                    evaluateAlerts: true,
+                    allowedPaths: allowed,
+                    localNotifier: notifier
+                )
+            }.value
             self.config = service.configStore.loadConfig()
             self.recipes = service.configStore.loadRecipes()
             self.snapshot = result.snapshot
@@ -270,6 +353,9 @@ final class AppState {
             reloadHistory()
         } catch {
             self.lastError = error.localizedDescription
+        }
+        if showSpinner {
+            isScanning = false
         }
     }
 

@@ -153,10 +153,17 @@ struct DirectoryAccessSheet: View {
                 }
                 .buttonStyle(VercelButtonStyle())
                 Spacer()
+                if denied && trash {
+                    Button(l.t("Restart Diskhound", "重启 Diskhound")) {
+                        appState.access.allow(folder.path)
+                        appState.relaunchApp()
+                    }
+                    .buttonStyle(VercelButtonStyle())
+                }
                 Button(denied ? l.t("Retry", "重试") : l.t("Continue", "继续")) {
                     appState.access.allow(folder.path)
                     dismiss()
-                    Task { await appState.scanNow() }
+                    Task { await appState.scanNow(forceDirectories: true, userInitiated: true) }
                 }
                 .buttonStyle(VercelButtonStyle(variant: .primary))
                 .keyboardShortcut(.defaultAction)

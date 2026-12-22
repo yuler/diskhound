@@ -43,6 +43,17 @@ struct OverviewView: View {
                 }
             }
         }
+        .onAppear { markInitialLoadAnimatedIfReady() }
+        .onChange(of: appState.snapshot != nil) { _, ready in
+            if ready { markInitialLoadAnimatedIfReady() }
+        }
+    }
+
+    private func markInitialLoadAnimatedIfReady() {
+        guard appState.snapshot != nil, !appState.hasAnimatedInitialLoad else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            appState.hasAnimatedInitialLoad = true
+        }
     }
 
     private var volumeName: String {
@@ -56,9 +67,14 @@ struct CapacityRing: View {
     let appState: AppState
     let size: CGFloat
     var body: some View {
-        HeadroomRingView(usedRatio: (appState.snapshot?.usedPercentage ?? 0) / 100,
-                         valueText: appState.menuBarTitle, subtitle: appState.l10n.t("Free space", "可用空间"),
-                         size: size)
+        HeadroomRingView(
+            usedRatio: appState.gaugeState.progress,
+            valueText: appState.menuBarTitle,
+            subtitle: appState.l10n.t("Free space", "可用空间"),
+            size: size,
+            hasData: appState.snapshot != nil,
+            animateFromZero: !appState.hasAnimatedInitialLoad
+        )
     }
 }
 
@@ -79,7 +95,11 @@ struct CapacityDetails: View {
                     Text(String(format: "%.1f%% · %@", snap.usedPercentage, appState.formatHuman(snap.totalBytes)))
                 }
             }
-            HairlineProgressBar(progress: (snap?.usedPercentage ?? 0) / 100)
+            HairlineProgressBar(
+                progress: appState.gaugeState.progress,
+                hasData: snap != nil,
+                animateFromZero: !appState.hasAnimatedInitialLoad
+            )
             HStack {
                 Text(l.t("Purgeable", "可清除")).foregroundStyle(t.dim)
                 Spacer()
