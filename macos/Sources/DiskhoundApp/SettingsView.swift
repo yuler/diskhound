@@ -113,7 +113,7 @@ struct SettingsView: View {
         Group {
             card {
                 row(l.t("Launch at login", "登录时启动")) {
-                    VercelToggle(isOn: Binding(get: { appState.launchAtLogin }, set: appState.setLaunchAtLogin))
+                    VercelToggle(isOn: Binding(get: { appState.launchAtLogin }, set: { appState.setLaunchAtLogin($0) }))
                 }
                 HairlineDivider()
                 row(l.t("Show free space in menu bar", "菜单栏显示可用空间")) {
