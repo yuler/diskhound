@@ -105,6 +105,21 @@ struct CapacityDetails: View {
                 Spacer()
                 Text(snap.map { appState.formatHuman($0.purgeableBytes) } ?? "—")
             }
+            if let snap, snap.vmSwapTotalBytes > 0 || snap.vmSwapUsedBytes > 0 {
+                HStack {
+                    Text(l.t("VM Swap", "内存 Swap")).foregroundStyle(t.dim)
+                    Spacer()
+                    Text(appState.formatHuman(snap.vmSwapTotalBytes > 0 ? snap.vmSwapTotalBytes : snap.vmSwapUsedBytes))
+                        .foregroundStyle(snap.vmSwapTotalBytes >= 2_000_000_000 ? t.warn : t.fg)
+                }
+            }
+            if let snap, snap.apfsSnapshotCount > 0 {
+                HStack {
+                    Text(l.t("Snapshots", "本地快照")).foregroundStyle(t.dim)
+                    Spacer()
+                    Text("\(snap.apfsSnapshotCount)")
+                }
+            }
             HStack(spacing: 3) {
                 Text(l.t("Warn / Crit", "警告 / 严重")).foregroundStyle(t.dim)
                 Spacer(minLength: 1)
@@ -122,15 +137,61 @@ private struct TrendView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var drawn = false
+    @State private var showAttribution = false
+
+    private var hasSwapData: Bool {
+        appState.historySamples.contains { $0.vmSwapTotalBytes > 0 || $0.vmSwapUsedBytes > 0 }
+    }
+
+    private var hasRecentSpike: Bool {
+        appState.recentEvents.contains { $0.type == .spike }
+    }
 
     var body: some View {
         let t = ThemeTokens.vercel(for: scheme)
         let l = appState.l10n
         VercelCard(padding: EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14)) {
             VStack(spacing: 6) {
-                HStack {
+                HStack(spacing: 6) {
                     Text(l.t("Free space", "可用空间")).font(.system(size: 14, weight: .semibold))
+                    if hasSwapData {
+                        Button {
+                            appState.showSwapOverlay.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle().fill(t.warn).frame(width: 5, height: 5)
+                                Text("Swap")
+                            }
+                            .font(.system(size: 10, weight: .medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(appState.showSwapOverlay ? t.warn.opacity(0.14) : Color.clear, in: Capsule())
+                            .overlay(Capsule().strokeBorder(t.line, lineWidth: 1))
+                            .foregroundStyle(appState.showSwapOverlay ? t.warn : t.dim)
+                        }
+                        .buttonStyle(.plain)
+                        .help(l.t("Toggle VM Swap overlay", "切换 VM Swap 曲线"))
+                    }
                     Spacer()
+                    Button {
+                        showAttribution.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: hasRecentSpike ? "exclamationmark.triangle.fill" : "magnifyingglass")
+                                .font(.system(size: 10))
+                            Text(l.t("Diagnose", "归因"))
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(hasRecentSpike ? t.warn.opacity(0.14) : t.win, in: Capsule())
+                        .overlay(Capsule().strokeBorder(hasRecentSpike ? t.warn.opacity(0.4) : t.line, lineWidth: 1))
+                        .foregroundStyle(hasRecentSpike ? t.warn : t.dim)
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showAttribution, arrowEdge: .bottom) {
+                        AttributionPopoverView(appState: appState)
+                    }
                     VercelSegmentedControl(items: TrajectoryRange.allCases, selection: $appState.selectedRange,
                                            title: { $0.rawValue }, compact: true)
                 }
@@ -150,12 +211,23 @@ private struct TrendView: View {
     }
 
     private func plot(_ t: ThemeTokens) -> some View {
-        Chart(appState.historySamples, id: \.timestamp) { sample in
+        let showSwap = hasSwapData && appState.showSwapOverlay
+        return Chart(appState.historySamples, id: \.timestamp) { sample in
             let x = PlottableValue.value("Time", sample.timestamp)
             let y = PlottableValue.value(appState.unit, Double(sample.hardAvailableBytes) / appState.displayUnit)
-            AreaMark(x: x, y: y).foregroundStyle(LinearGradient(colors: [t.fg.opacity(0.15), .clear],
-                                                               startPoint: .top, endPoint: .bottom))
-            LineMark(x: x, y: y).foregroundStyle(t.fg).lineStyle(StrokeStyle(lineWidth: 2))
+            AreaMark(x: x, y: y, series: .value("Series", "Free"))
+                .foregroundStyle(LinearGradient(colors: [t.fg.opacity(0.15), .clear],
+                                                startPoint: .top, endPoint: .bottom))
+            LineMark(x: x, y: y, series: .value("Series", "Free"))
+                .foregroundStyle(t.fg)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+            if showSwap {
+                let swapBytes = sample.vmSwapTotalBytes > 0 ? sample.vmSwapTotalBytes : sample.vmSwapUsedBytes
+                let swapY = PlottableValue.value(appState.unit, Double(swapBytes) / appState.displayUnit)
+                LineMark(x: x, y: swapY, series: .value("Series", "Swap"))
+                    .foregroundStyle(t.warn.opacity(0.85))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            }
             if sample.timestamp == appState.historySamples.last?.timestamp {
                 PointMark(x: x, y: y).foregroundStyle(t.fg).symbolSize(40)
             }

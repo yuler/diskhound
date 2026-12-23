@@ -28,12 +28,16 @@ struct DirectoryCard: View {
                 } else if !compact { Text(title).foregroundStyle(t.dim) }
             }.frame(height: 21).padding(.bottom, 6)
             ForEach(rows) { row in
+                let meta = appState.config.watchedDirectories.first { $0.id == row.id }
+                let overWarn = meta?.warnMB.map { row.currentBytes >= Int64($0) * 1_000_000 } ?? false
                 HairlineDivider()
                 HStack(spacing: 7) {
-                    Image(systemName: "folder").foregroundStyle(t.dim)
+                    Image(systemName: meta?.kind == .log ? "doc.text" : "folder")
+                        .foregroundStyle(overWarn ? t.warn : t.dim)
                     Text(l.directory(row.label)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 2)
-                    Text(appState.formatHuman(row.currentBytes)).foregroundStyle(t.dim)
+                    Text(appState.formatHuman(row.currentBytes))
+                        .foregroundStyle(overWarn ? t.warn : t.dim)
                     Text(row.hasBaseline ? appState.formatSignedDelta(row.delta24hBytes) : "—")
                         .fontWeight(.semibold).frame(minWidth: 65, alignment: .trailing)
                 }

@@ -21,6 +21,10 @@ final class AppState {
     var level: DiskAlertLevel = .ok
     var directoryDeltas: [DirectoryDelta] = []
     var historySamples: [DiskSnapshot] = []
+    var recentEvents: [DiskhoundEvent] = []
+    var attributionReport: AttributionReport?
+    var isDiagnosing: Bool = false
+    var showSwapOverlay: Bool = true
     var recipes: [CleanupRecipe] = []
     var config: DiskhoundConfig = DiskhoundConfig()
     var selectedRange: TrajectoryRange = .day
@@ -286,10 +290,13 @@ final class AppState {
         reloadHistory()
     }
 
+    // Attribution and watch-preset actions live in AttributionPopoverView.swift.
     func reloadHistory() {
         guard let service else { return }
         let since = Date().addingTimeInterval(-selectedRange.hours * 3600.0)
         self.historySamples = (try? service.historyStore.fetchDiskSamples(since: since)) ?? []
+        let eventSince = Date().addingTimeInterval(-7 * 86400.0)
+        self.recentEvents = (try? service.historyStore.fetchEvents(since: eventSince, limit: 15)) ?? []
     }
 
     var allowedPaths: Set<String> {
