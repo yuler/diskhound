@@ -44,6 +44,26 @@ extension SettingsView {
                     Text(l.t("\(appState.config.watchedDirectories.count) folders", "\(appState.config.watchedDirectories.count) 个目录"))
                 }.buttonStyle(.plain).frame(height: 40)
             }
+            HStack(spacing: 6) {
+                Text(l.t("Presets:", "预设组:")).font(.system(size: 11)).foregroundStyle(t.dim)
+                ForEach(WatchPreset.all) { preset in
+                    let applied = appState.isPresetApplied(preset)
+                    Button {
+                        appState.applyPreset(preset.id)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: applied ? "checkmark" : "plus")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(preset.id)
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                    }
+                    .buttonStyle(VercelButtonStyle())
+                    .disabled(applied)
+                    .help(preset.description)
+                }
+                Spacer(minLength: 0)
+            }
             Text(l.t("Home and the menu bar show the three fastest-growing folders over 24 hours.",
                      "主页和菜单栏显示过去 24 小时增长最多的三个目录。")).foregroundStyle(t.dim)
         }
@@ -53,7 +73,28 @@ extension SettingsView {
         let status = appState.directoryDeltas.first { $0.id == folder.id }?.status
         let access = appState.access
         return HStack(spacing: 10) {
+            Button {
+                var next = appState.config
+                if let idx = next.watchedDirectories.firstIndex(where: { $0.id == folder.id }) {
+                    next.watchedDirectories[idx].kind = folder.kind == .log ? .folder : .log
+                    appState.saveConfig(next)
+                }
+            } label: {
+                Image(systemName: folder.kind == .log ? "doc.text" : "folder")
+                    .font(.system(size: 11))
+                    .foregroundStyle(folder.kind == .log ? t.warn : t.dim)
+            }
+            .buttonStyle(.plain)
+            .help(l.t("Toggle folder / key log kind", "切换普通目录 / 关键日志类型"))
             Text(l.directory(folder.label)).lineLimit(1)
+            if let warnMB = folder.warnMB {
+                Text(">\(warnMB)MB")
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(t.warn)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(t.warn.opacity(0.12), in: Capsule())
+            }
             Text(folder.path).font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(t.dim).lineLimit(1).truncationMode(.middle).help(folder.path)
             Spacer(minLength: 0)
