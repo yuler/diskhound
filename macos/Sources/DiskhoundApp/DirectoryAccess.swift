@@ -28,6 +28,20 @@ struct DirectoryAccess {
 }
 
 extension AppState {
+    func requestAccess(to folder: WatchedDirectory) async {
+        let path = DiskhoundPaths.expandTilde(folder.path)
+        let granted = await Task.detached(priority: .userInitiated) {
+            guard let directory = opendir(path) else { return false }
+            closedir(directory)
+            return true
+        }.value
+        if granted && access.includes(folder.path) && running == nil && Bundle.main.bundleURL.pathExtension == "app" {
+            relaunchApp()
+        } else {
+            await scanNow(forceDirectories: true, userInitiated: true)
+        }
+    }
+
     func needsPermission(_ folder: WatchedDirectory) -> Bool {
         directoryDeltas.contains { $0.id == folder.id && $0.status == .denied }
     }
@@ -45,10 +59,9 @@ extension L10n {
     }
 }
 
-struct DirectoryAccessSheet: View {
+struct DirectoryAccessPanel: View {
     let appState: AppState
     let folder: WatchedDirectory
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -133,38 +146,36 @@ struct DirectoryAccessSheet: View {
                         }
 
                         Text(trash
-                             ? l.t("1. Open Full Disk Access  2. Drag Diskhound.app into the list, then restart Diskhound.",
-                                   "1. 打开「完全磁盘访问」  2. 将左侧 Diskhound.app 拖入列表，随后重启 Diskhound。")
-                             : l.t("1. Open Files & Folders  2. Drag Diskhound.app or enable it, then click Retry.",
-                                   "1. 打开「文件与文件夹」  2. 拖入或勾选 Diskhound 后点击「重试」。"))
+                             ? l.t("Enable Diskhound in Full Disk Access and choose Quit & Reopen. If access still fails after reinstalling, remove the old entry with − and drag this app back in.",
+                                   "在「完全磁盘访问」中启用 Diskhound，选择「退出并重新打开」。若重装后仍无权限，请用「−」移除旧条目，再将左侧 App 拖入列表并启用。")
+                             : l.t("1. Open Files & Folders  2. Drag Diskhound.app or enable it, then restart Diskhound.",
+                                   "1. 打开「文件与文件夹」  2. 拖入或勾选 Diskhound 后重启 Diskhound。"))
                             .font(.system(size: 11))
                             .foregroundStyle(t.dim)
                     }
                 }
             } else {
-                Text(l.t("If macOS asks for access, choose Allow.", "若 macOS 弹出访问请求，请选择「允许」。"))
+                Text(l.t("Choose Allow if prompted. Diskhound restarts after access is granted.", "若 macOS 弹出访问请求，请选择「允许」。授权成功后 Diskhound 会自动重启。"))
                     .foregroundStyle(t.dim)
             }
 
             HStack {
                 Button(l.t("Skip", "跳过")) {
                     appState.access.skip(folder.path)
-                    dismiss()
+                    appState.access.prompt = nil
                 }
                 .buttonStyle(VercelButtonStyle())
                 Spacer()
-                if denied && trash {
-                    Button(l.t("Restart Diskhound", "重启 Diskhound")) {
-                        appState.access.allow(folder.path)
-                        appState.relaunchApp()
-                    }
-                    .buttonStyle(VercelButtonStyle())
-                }
-                Button(denied ? l.t("Retry", "重试") : l.t("Continue", "继续")) {
+                Button(denied ? l.t("Restart Diskhound", "重启 Diskhound") : l.t("Continue", "继续")) {
                     appState.access.allow(folder.path)
-                    dismiss()
-                    Task { await appState.scanNow(forceDirectories: true, userInitiated: true) }
+                    appState.access.prompt = nil
+                    if denied {
+                        appState.relaunchApp()
+                    } else {
+                        Task { await appState.requestAccess(to: folder) }
+                    }
                 }
+                .disabled(appState.running != nil || appState.isRelaunching)
                 .buttonStyle(VercelButtonStyle(variant: .primary))
                 .keyboardShortcut(.defaultAction)
             }

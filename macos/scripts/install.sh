@@ -38,15 +38,46 @@ if [[ ! -x "${APP_BIN}" || ! -x "${CLI_BIN}" ]]; then
   exit 1
 fi
 
-APP_PROCESS="${APP_BUNDLE}/Contents/MacOS/DiskhoundApp"
-if pgrep -f "${APP_PROCESS}" >/dev/null 2>&1; then
+mkdir -p "$INSTALL_APP_DIR"
+stage="$(mktemp -d "$INSTALL_APP_DIR/.diskhound.XXXXXX")"
+cleanup_stage() {
+  if [[ -d "$stage/previous.app" && ! -e "$APP_BUNDLE" ]]; then
+    mv "$stage/previous.app" "$APP_BUNDLE" || return 1
+  fi
+  rm -rf "$stage"
+}
+trap cleanup_stage EXIT
+log_step "Assembling and signing Diskhound..."
+bash "$MACOS_DIR/scripts/bundle.sh" "$BUILD_DIR" "$stage/$APP_NAME"
+sign_env="${DISKHOUND_SIGN_ENV:-}"
+if [[ -z "$sign_env" && -f "$MACOS_DIR/../.env" ]]; then
+  sign_env="$MACOS_DIR/../.env"
+fi
+bash "$MACOS_DIR/scripts/sign-local.sh" "$stage/$APP_NAME" "$APP_BUNDLE" "$sign_env"
+
+running_pids() {
+  ps -U "$USER" -o pid=,comm= | awk -v app="$APP_BUNDLE/Contents/MacOS/DiskhoundApp" '
+    { pid = $1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); if ($0 == app) print pid }
+  '
+}
+pids="$(running_pids)"
+if [[ -n "$pids" ]]; then
   log_step "Stopping running Diskhound..."
-  pkill -f "${APP_PROCESS}" || true
-  sleep 0.3
+  while read -r pid; do kill -TERM "$pid" 2>/dev/null || true; done <<< "$pids"
+  for ((i=0; i<100; i++)); do
+    [[ -n "$(running_pids)" ]] || break
+    sleep 0.1
+  done
+  if [[ -n "$(running_pids)" ]]; then
+    echo "Diskhound is still running. Installation cancelled." >&2
+    exit 1
+  fi
 fi
 
-log_step "Assembling ${APP_BUNDLE}..."
-bash "$MACOS_DIR/scripts/bundle.sh" "$BUILD_DIR" "$APP_BUNDLE"
+if [[ -d "$APP_BUNDLE" ]]; then
+  mv "$APP_BUNDLE" "$stage/previous.app"
+fi
+mv "$stage/$APP_NAME" "$APP_BUNDLE"
 
 log_step "Symlinking CLI to ${BIN_LINK_DIR}/diskhound..."
 mkdir -p "${BIN_LINK_DIR}"
