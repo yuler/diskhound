@@ -35,12 +35,13 @@ public final class CleanupControl: Sendable {
     }
 }
 
-public struct CleanupRunResult: Sendable {
+public struct CleanupRunResult: Sendable, Codable {
     public let exitCode: Int32
     public let stdout: String
     public let stderr: String
     public let durationSeconds: Double
 
+    public var succeeded: Bool { exitCode == 0 }
 }
 
 public enum CleanupExecutor {

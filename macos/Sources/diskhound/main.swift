@@ -4,28 +4,44 @@ import DiskhoundCore
 @main
 struct DiskhoundCLI {
     static func main() async {
-        let args = Array(CommandLine.arguments.dropFirst())
+        let rawArgs = Array(CommandLine.arguments.dropFirst())
+        let json = CLIFlags.has(rawArgs, "--json")
+        let args = rawArgs.filter { $0 != "--json" }
         let command = args.first ?? "status"
+        let subArgs = Array(args.dropFirst())
 
         do {
+            if command == "skill" {
+                try CLISubcommands.runSkill(args: subArgs, json: json)
+                return
+            }
+            if command == "-h" || command == "--help" || command == "help" {
+                printUsage()
+                return
+            }
+
             let service = try WatchdogService()
 
             switch command {
             case "status":
-                try runStatus(service: service)
+                try runStatus(service: service, json: json)
             case "scan":
-                try await runScan(service: service)
+                try await runScan(service: service, json: json)
             case "history":
-                let hours = parseDoubleFlag(args, flag: "--hours") ?? 24.0
-                try runHistory(service: service, hours: hours)
+                let hours = CLIFlags.double(subArgs, "--hours") ?? 24.0
+                try runHistory(service: service, hours: hours, json: json)
+            case "diagnose":
+                try CLISubcommands.runDiagnose(service: service, args: subArgs, json: json)
+            case "watch":
+                try CLISubcommands.runWatch(service: service, args: subArgs, json: json)
+            case "logs":
+                try CLISubcommands.runLogs(service: service, args: subArgs, json: json)
             case "clean":
-                runClean(service: service, args: Array(args.dropFirst()))
+                runClean(service: service, args: subArgs, json: json)
             case "test-alert":
-                try await runTestAlert(service: service)
+                try await runTestAlert(service: service, json: json)
             case "config":
-                runConfig(service: service)
-            case "-h", "--help", "help":
-                printUsage()
+                runConfig(service: service, json: json)
             default:
                 fputs("Unknown command: \(command)\n\n", stderr)
                 printUsage()
@@ -37,7 +53,7 @@ struct DiskhoundCLI {
         }
     }
 
-    static func runStatus(service: WatchdogService) throws {
+    static func runStatus(service: WatchdogService, json: Bool) throws {
         let config = service.configStore.loadConfig()
         let snap = try DiskMetrics.sample(volumePath: config.volumePath)
         let level = AlertEvaluator.classify(
@@ -47,36 +63,74 @@ struct DiskhoundCLI {
         )
         let deltas = service.currentDeltas(for: config.watchedDirectories)
 
-        let badge: String
-        switch level {
-        case .ok: badge = "OK"
-        case .warning: badge = "WARNING"
-        case .critical: badge = "CRITICAL"
+        if json {
+            struct StatusPayload: Encodable {
+                let level: DiskAlertLevel
+                let snapshot: DiskSnapshot
+                let warningGB: Double
+                let criticalGB: Double
+                let watchedDirectories: [DirectoryDelta]
+            }
+            CLIJSON.print(StatusPayload(
+                level: level,
+                snapshot: snap,
+                warningGB: config.warningGB,
+                criticalGB: config.criticalGB,
+                watchedDirectories: deltas
+            ))
+            return
         }
 
+        let badge = level.rawValue.uppercased()
         print("diskhound [\(badge)] — \(snap.volumePath)")
         print("  Hard Available : \(ByteFormatting.human(snap.hardAvailableBytes))  (warn < \(config.warningGB) GB, crit < \(config.criticalGB) GB)")
         print("  APFS Purgeable : \(ByteFormatting.human(snap.purgeableBytes))")
+        print("  VM Swap        : \(ByteFormatting.human(snap.vmSwapUsedBytes)) used / \(ByteFormatting.human(snap.vmSwapTotalBytes)) total")
+        print("  APFS Snapshots : \(snap.apfsSnapshotCount)")
         print("  Total Capacity : \(ByteFormatting.human(snap.totalBytes)) (\(String(format: "%.1f%%", snap.usedPercentage)) used)")
 
         if deltas.isEmpty {
             print("\nNo directory history yet. Run `diskhound scan` to capture a baseline.")
         } else {
+            let configByPath = Dictionary(uniqueKeysWithValues: config.watchedDirectories.map { ($0.path, $0) })
             print("\nWatched Directories (sorted by 24h growth / size):")
-            for d in deltas.filter(\.exists).prefix(10) {
+            for d in deltas.filter(\.exists).prefix(12) {
                 let sizeCol = ByteFormatting.human(d.currentBytes).padding(toLength: 10, withPad: " ", startingAt: 0)
                 let deltaCol = (d.hasBaseline ? ByteFormatting.signedDelta(d.delta24hBytes) : "—").padding(toLength: 12, withPad: " ", startingAt: 0)
-                print("  \(sizeCol)  \(deltaCol)  \(d.label) (\(d.path))")
+                let meta = configByPath[d.path]
+                let overWarn = meta?.warnMB.map { d.currentBytes >= Int64($0) * 1_000_000 } ?? false
+                let tag = (meta?.kind == .log ? " [log]" : "") + (overWarn ? " [WARN]" : "")
+                print("  \(sizeCol)  \(deltaCol)  \(d.label) (\(d.path))\(tag)")
             }
         }
     }
 
-    static func runScan(service: WatchdogService) async throws {
+    static func runScan(service: WatchdogService, json: Bool) async throws {
         let result = try await service.performTick(forceDirectoryScan: true, evaluateAlerts: true)
+        if json {
+            struct ScanPayload: Encodable {
+                let level: DiskAlertLevel
+                let snapshot: DiskSnapshot
+                let directoryCount: Int
+                let spikeEvent: DiskhoundEvent?
+            }
+            CLIJSON.print(ScanPayload(
+                level: result.level,
+                snapshot: result.snapshot,
+                directoryCount: result.directoryDeltas.filter(\.exists).count,
+                spikeEvent: result.spikeEvent
+            ))
+            return
+        }
+
         print("Scan complete [\(result.level.rawValue.uppercased())]")
         print("  Hard Available : \(ByteFormatting.human(result.snapshot.hardAvailableBytes))")
         print("  APFS Purgeable : \(ByteFormatting.human(result.snapshot.purgeableBytes))")
+        print("  VM Swap        : \(ByteFormatting.human(result.snapshot.vmSwapUsedBytes)) / \(ByteFormatting.human(result.snapshot.vmSwapTotalBytes))")
         print("  Directories    : \(result.directoryDeltas.filter(\.exists).count) existing scanned")
+        if let spike = result.spikeEvent {
+            print("  Spike Detected : \(spike.title) — \(spike.summary)")
+        }
         if result.alertDecision.shouldFire {
             let status = result.alertOutcome?.delivered == true ? "delivered" : "not delivered"
             print("  Alert          : fired (\(result.alertDecision.reason)) — \(status)")
@@ -86,9 +140,13 @@ struct DiskhoundCLI {
         }
     }
 
-    static func runHistory(service: WatchdogService, hours: Double) throws {
+    static func runHistory(service: WatchdogService, hours: Double, json: Bool) throws {
         let since = Date().addingTimeInterval(-hours * 3600.0)
         let samples = try service.historyStore.fetchDiskSamples(since: since)
+        if json {
+            CLIJSON.print(samples)
+            return
+        }
         guard !samples.isEmpty else {
             print("No disk samples in the last \(hours)h. Run `diskhound scan` or start Diskhound.app.")
             return
@@ -104,42 +162,62 @@ struct DiskhoundCLI {
         print("Headroom trajectory (last \(String(format: "%.0f", hours))h, \(samples.count) samples):")
         print("  Current : \(String(format: "%.2f GB", lastVal))  (change: \(String(format: "%+.2f GB", diff)))")
         print("  Range   : min \(String(format: "%.2f GB", minVal)) — max \(String(format: "%.2f GB", maxVal))")
+        if let latest = samples.last, latest.vmSwapTotalBytes > 0 {
+            print("  VM Swap : \(ByteFormatting.human(latest.vmSwapUsedBytes)) / \(ByteFormatting.human(latest.vmSwapTotalBytes))")
+        }
         print("  Spark   : \(renderSparkline(values, width: 48))")
     }
 
-    static func runClean(service: WatchdogService, args: [String]) {
+    static func runClean(service: WatchdogService, args: [String], json: Bool) {
         let recipes = service.configStore.loadRecipes()
 
-        if let runIdx = args.firstIndex(of: "--run"), runIdx + 1 < args.count {
-            let id = args[runIdx + 1]
+        if let id = CLIFlags.string(args, "--run") {
             guard let recipe = recipes.first(where: { $0.id == id }) else {
                 fputs("Recipe not found: \(id)\n", stderr)
                 exit(1)
             }
+            let res = CleanupExecutor.run(recipe: recipe)
+            service.recordCleanupEvent(recipe: recipe, result: res)
+            if json {
+                struct CleanRunPayload: Encodable { let recipe: CleanupRecipe; let result: CleanupRunResult }
+                CLIJSON.print(CleanRunPayload(recipe: recipe, result: res))
+                return
+            }
             print("Running [\(recipe.id)] \(recipe.name)...")
             print("  Command: \(recipe.command)")
-            let res = CleanupExecutor.run(recipe: recipe)
-            if !res.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                print(res.stdout)
-            }
-            if !res.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                fputs(res.stderr + "\n", stderr)
-            }
+            if !res.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { print(res.stdout) }
+            if !res.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { fputs(res.stderr + "\n", stderr) }
             print("Done (exit \(res.exitCode), \(String(format: "%.1fs", res.durationSeconds)))")
             return
         }
 
-        if let dryIdx = args.firstIndex(of: "--dry-run"), dryIdx + 1 < args.count {
-            let id = args[dryIdx + 1]
+        if let id = CLIFlags.string(args, "--dry-run") {
             guard let recipe = recipes.first(where: { $0.id == id }) else {
                 fputs("Recipe not found: \(id)\n", stderr)
                 exit(1)
             }
             let est = DirectoryScanner.estimatePathsBytes(recipe.targetPaths)
+            if json {
+                struct DryRunPayload: Encodable { let recipe: CleanupRecipe; let estimatedBytes: Int64 }
+                CLIJSON.print(DryRunPayload(recipe: recipe, estimatedBytes: est))
+                return
+            }
             print("[\(recipe.id)] \(recipe.name) [risk: \(recipe.risk.rawValue)]")
             print("  Description : \(recipe.description)")
             print("  Command     : \(recipe.command)")
             print("  Est. Target : \(ByteFormatting.human(est))")
+            return
+        }
+
+        if json {
+            struct RecipeSummary: Encodable { let recipe: CleanupRecipe; let estimatedBytes: Int64 }
+            let items = recipes.map { r in
+                RecipeSummary(
+                    recipe: r,
+                    estimatedBytes: r.targetPaths.isEmpty ? 0 : DirectoryScanner.estimatePathsBytes(r.targetPaths)
+                )
+            }
+            CLIJSON.print(items)
             return
         }
 
@@ -153,8 +231,13 @@ struct DiskhoundCLI {
         print("\nRun a recipe explicitly with: diskhound clean --run <id>")
     }
 
-    static func runTestAlert(service: WatchdogService) async throws {
+    static func runTestAlert(service: WatchdogService, json: Bool) async throws {
         let (payload, outcome) = try await service.sendTestAlert()
+        if json {
+            struct TestAlertResp: Encodable { let payload: AlertPayload; let delivered: Bool; let errors: [String] }
+            CLIJSON.print(TestAlertResp(payload: payload, delivered: outcome.delivered, errors: outcome.errors))
+            return
+        }
         print("Test alert dispatched:")
         print("  Title     : \(payload.title)")
         print("  Body      : \(payload.body)")
@@ -164,9 +247,24 @@ struct DiskhoundCLI {
         }
     }
 
-    static func runConfig(service: WatchdogService) {
+    static func runConfig(service: WatchdogService, json: Bool) {
         let paths = service.configStore.paths
         let cfg = service.configStore.loadConfig()
+        if json {
+            struct ConfigResp: Encodable {
+                let configFile: String
+                let recipesFile: String
+                let historyDB: String
+                let config: DiskhoundConfig
+            }
+            CLIJSON.print(ConfigResp(
+                configFile: paths.configFile.path,
+                recipesFile: paths.recipesFile.path,
+                historyDB: paths.historyDB.path,
+                config: cfg
+            ))
+            return
+        }
         print("Config file  : \(paths.configFile.path)")
         print("Recipes file : \(paths.recipesFile.path)")
         print("History DB   : \(paths.historyDB.path)")
@@ -174,14 +272,10 @@ struct DiskhoundCLI {
         print("Volume       : \(cfg.volumePath)")
         print("Thresholds   : warning < \(cfg.warningGB) GB, critical < \(cfg.criticalGB) GB")
         print("Sampling     : disk every \(cfg.sampleIntervalSeconds)s, dirs every \(cfg.directoryScanIntervalSeconds)s")
+        print("Attribution  : spike >= \(cfg.spikeDropGB) GB in \(cfg.spikeWindowMinutes)m (cooldown \(cfg.spikeCooldownMinutes)m)")
         print("Alert Cmd    : \(cfg.alertCommand.isEmpty ? "(not set)" : cfg.alertCommand)")
         print("Alert Webhook: \(cfg.alertWebhookURL.isEmpty ? "(not set)" : cfg.alertWebhookURL)")
         print("Watched Dirs : \(cfg.watchedDirectories.count)")
-    }
-
-    static func parseDoubleFlag(_ args: [String], flag: String) -> Double? {
-        guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
-        return Double(args[idx + 1])
     }
 
     static func renderSparkline(_ values: [Double], width: Int) -> String {
@@ -207,17 +301,22 @@ struct DiskhoundCLI {
 
     static func printUsage() {
         print("""
-        diskhound — macOS disk headroom watchdog & trajectory tracker
+        diskhound — macOS disk headroom watchdog, attribution & trajectory tracker
 
         USAGE:
-          diskhound status                  Show current APFS headroom & top watched directories
-          diskhound scan                    Sample headroom + watched dirs now and evaluate alerts
-          diskhound history [--hours 24]    Show headroom trajectory sparkline
-          diskhound clean                   List cleanup recipes with estimated reclaimable sizes
-          diskhound clean --dry-run <id>    Inspect a single cleanup recipe
-          diskhound clean --run <id>        Explicitly execute a cleanup recipe
-          diskhound test-alert              Send a test alert through configured hook/webhook
-          diskhound config                  Show config/recipes/DB paths and active settings
+          diskhound status [--json]                             Current APFS headroom, VM swap & watched dirs
+          diskhound scan [--json]                               Sample headroom + watched dirs now
+          diskhound history [--hours 24] [--json]               Show headroom trajectory sparkline
+          diskhound diagnose [--hours 24] [--full-home] [--json] Attribute recent disk growth & swap delta
+          diskhound watch list [--json]                         List watched folders and key logs
+          diskhound watch add <path> [--label <name>] [--kind folder|log] [--warn-mb <N>] [--json]
+          diskhound watch rm <path-or-label> [--json]           Remove a watched entry
+          diskhound watch preset list|apply <id> [--json]       List or apply built-in watch presets
+          diskhound logs [--type spike|alert|cleanup|config] [--hours 168] [--limit 30] [--json]
+          diskhound clean [--dry-run <id> | --run <id>] [--json] List, preview or run cleanup recipes
+          diskhound test-alert [--json]                         Send a test alert through hook/webhook
+          diskhound config [--json]                             Show paths and active settings
+          diskhound skill install [--target <dir>] [--json]     Install Agent SKILL.md
         """)
     }
 }
