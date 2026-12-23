@@ -7,6 +7,7 @@ public struct WatchdogTickResult: Sendable {
     public let directoryDeltas: [DirectoryDelta]
     public let alertDecision: AlertDecision
     public let alertOutcome: DispatchOutcome?
+    public let spikeEvent: DiskhoundEvent?
 }
 
 /// Core watchdog coordinator shared by both DiskhoundApp and the `diskhound` CLI.
@@ -18,6 +19,7 @@ public final class WatchdogService: @unchecked Sendable {
     private let lock = NSLock()
     private var lastDirectoryScanTime: Date?
     private var lastPruneTime: Date?
+    private var lastSpikeAttributionTime: Date?
 
     public init(paths: DiskhoundPaths = .default) throws {
         self.configStore = ConfigStore(paths: paths)
@@ -75,6 +77,16 @@ public final class WatchdogService: @unchecked Sendable {
                     localNotifier: localNotifier
                 )
                 outcome = res
+                let sev: EventSeverity = decision.level == .critical ? .critical : (decision.level == .warning ? .warning : .info)
+                let event = DiskhoundEvent(
+                    timestamp: snapshot.timestamp,
+                    type: .alert,
+                    severity: sev,
+                    title: payload.title,
+                    summary: payload.body,
+                    payloadJSON: encodeJSON(payload)
+                )
+                _ = try? historyStore.recordEvent(event)
             }
         }
 
@@ -84,6 +96,12 @@ public final class WatchdogService: @unchecked Sendable {
             deltas = currentDeltas(for: watched)
         }
 
+        let spikeEvent = detectAndRecordSpike(
+            snapshot: snapshot,
+            config: config,
+            allowedWatchedPaths: watched.map(\.path)
+        )
+
         pruneIfNeeded(retentionDays: config.retentionDays, now: snapshot.timestamp)
 
         return WatchdogTickResult(
@@ -92,8 +110,86 @@ public final class WatchdogService: @unchecked Sendable {
             didScanDirectories: shouldScanDirs,
             directoryDeltas: deltas,
             alertDecision: decision,
-            alertOutcome: outcome
+            alertOutcome: outcome,
+            spikeEvent: spikeEvent
         )
+    }
+
+    public func recordCleanupEvent(recipe: CleanupRecipe, result: CleanupRunResult) {
+        let sev: EventSeverity = result.succeeded ? .info : .warning
+        let title = result.succeeded ? "Cleanup completed: \(recipe.id)" : "Cleanup failed: \(recipe.id)"
+        let summary = "exit \(result.exitCode) in \(String(format: "%.1fs", result.durationSeconds)) — \(recipe.name)"
+        let event = DiskhoundEvent(
+            timestamp: Date(),
+            type: .cleanup,
+            severity: sev,
+            title: title,
+            summary: summary,
+            payloadJSON: encodeJSON(result)
+        )
+        _ = try? historyStore.recordEvent(event)
+    }
+
+    private func detectAndRecordSpike(
+        snapshot: DiskSnapshot,
+        config: DiskhoundConfig,
+        allowedWatchedPaths: [String]
+    ) -> DiskhoundEvent? {
+        let windowSeconds = Double(config.spikeWindowMinutes) * 60.0
+        let since = snapshot.timestamp.addingTimeInterval(-windowSeconds)
+        guard let recent = try? historyStore.fetchDiskSamples(since: since),
+              let peak = recent.max(by: { $0.hardAvailableBytes < $1.hardAvailableBytes }) else {
+            return nil
+        }
+
+        let dropBytes = peak.hardAvailableBytes - snapshot.hardAvailableBytes
+        let thresholdBytes = Int64(config.spikeDropGB * 1_000_000_000.0)
+        guard dropBytes >= thresholdBytes else { return nil }
+
+        let cooldownSeconds = Double(config.spikeCooldownMinutes) * 60.0
+        lock.lock()
+        if let last = lastSpikeAttributionTime,
+           snapshot.timestamp.timeIntervalSince(last) < cooldownSeconds {
+            lock.unlock()
+            return nil
+        }
+        lastSpikeAttributionTime = snapshot.timestamp
+        lock.unlock()
+
+        let report = AttributionScanner.diagnose(
+            hours: max(0.5, Double(config.spikeWindowMinutes) / 60.0),
+            scope: .safe,
+            extraRoots: allowedWatchedPaths,
+            historyStore: historyStore,
+            snapshot: snapshot,
+            volumePath: config.volumePath,
+            now: snapshot.timestamp
+        )
+        let topSummary = report.topBuckets.prefix(3)
+            .map { "\($0.path) (\(ByteFormatting.human($0.bytes)))" }
+            .joined(separator: ", ")
+        let swapNote = report.vmSwapDeltaBytes.map { $0 > 0 ? "VM Swap +\(ByteFormatting.human($0)); " : "" } ?? ""
+        let summary = "\(swapNote)\(topSummary.isEmpty ? "No large recent writes in safe roots" : "Top writes: " + topSummary)"
+        let event = DiskhoundEvent(
+            timestamp: snapshot.timestamp,
+            type: .spike,
+            severity: dropBytes >= thresholdBytes * 2 ? .critical : .warning,
+            title: "Headroom dropped \(ByteFormatting.human(dropBytes)) in \(config.spikeWindowMinutes)m",
+            summary: summary,
+            payloadJSON: encodeJSON(report)
+        )
+        _ = try? historyStore.recordEvent(event)
+        return event
+    }
+
+    private func encodeJSON<T: Encodable>(_ value: T) -> String {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(value),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
     }
 
     public func currentDeltas(for directories: [WatchedDirectory]) -> [DirectoryDelta] {

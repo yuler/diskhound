@@ -64,7 +64,10 @@ public final class HistoryStore: @unchecked Sendable {
             hard_available_bytes INTEGER NOT NULL,
             important_available_bytes INTEGER NOT NULL,
             purgeable_bytes INTEGER NOT NULL,
-            used_bytes INTEGER NOT NULL
+            used_bytes INTEGER NOT NULL,
+            vm_swap_used_bytes INTEGER NOT NULL DEFAULT 0,
+            vm_swap_total_bytes INTEGER NOT NULL DEFAULT 0,
+            apfs_snapshot_count INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_disk_samples_ts ON disk_samples(timestamp);
 
@@ -79,13 +82,42 @@ public final class HistoryStore: @unchecked Sendable {
         CREATE INDEX IF NOT EXISTS idx_dir_samples_ts ON dir_samples(timestamp);
         CREATE INDEX IF NOT EXISTS idx_dir_samples_path_ts ON dir_samples(path, timestamp);
 
+        CREATE TABLE IF NOT EXISTS event_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp REAL NOT NULL,
+            type TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            title TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            payload_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE INDEX IF NOT EXISTS idx_event_logs_ts ON event_logs(timestamp);
         """)
-        var check: OpaquePointer?
-        let hasStatus = sqlite3_prepare_v2(db, "SELECT status FROM dir_samples LIMIT 0", -1, &check, nil) == SQLITE_OK
-        sqlite3_finalize(check)
-        if !hasStatus { try execute("ALTER TABLE dir_samples ADD COLUMN status TEXT") }
+        try ensureColumn(table: "dir_samples", column: "status", definition: "TEXT")
+        try ensureColumn(table: "disk_samples", column: "vm_swap_used_bytes", definition: "INTEGER NOT NULL DEFAULT 0")
+        try ensureColumn(table: "disk_samples", column: "vm_swap_total_bytes", definition: "INTEGER NOT NULL DEFAULT 0")
+        try ensureColumn(table: "disk_samples", column: "apfs_snapshot_count", definition: "INTEGER NOT NULL DEFAULT 0")
         try execute("COMMIT")
         committed = true
+    }
+
+    private func ensureColumn(table: String, column: String, definition: String) throws {
+        var check: OpaquePointer?
+        let exists = sqlite3_prepare_v2(db, "SELECT \(column) FROM \(table) LIMIT 0", -1, &check, nil) == SQLITE_OK
+        sqlite3_finalize(check)
+        if !exists {
+            try execute("ALTER TABLE \(table) ADD COLUMN \(column) \(definition)")
+        }
+    }
+
+    internal func withDatabase<T>(_ body: (OpaquePointer?) throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(db)
+    }
+
+    internal static func errorMessage(_ db: OpaquePointer?) -> String {
+        db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "unknown sqlite error"
     }
 
     private func execute(_ sql: String) throws {
@@ -104,8 +136,12 @@ public final class HistoryStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let sql = """
-        INSERT INTO disk_samples (timestamp, volume_path, total_bytes, hard_available_bytes, important_available_bytes, purgeable_bytes, used_bytes)
-        VALUES (?, ?, ?, ?, ?, ?, ?);
+        INSERT INTO disk_samples (
+            timestamp, volume_path, total_bytes, hard_available_bytes,
+            important_available_bytes, purgeable_bytes, used_bytes,
+            vm_swap_used_bytes, vm_swap_total_bytes, apfs_snapshot_count
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -120,6 +156,9 @@ public final class HistoryStore: @unchecked Sendable {
         sqlite3_bind_int64(stmt, 5, snapshot.importantAvailableBytes)
         sqlite3_bind_int64(stmt, 6, snapshot.purgeableBytes)
         sqlite3_bind_int64(stmt, 7, snapshot.usedBytes)
+        sqlite3_bind_int64(stmt, 8, snapshot.vmSwapUsedBytes)
+        sqlite3_bind_int64(stmt, 9, snapshot.vmSwapTotalBytes)
+        sqlite3_bind_int(stmt, 10, Int32(snapshot.apfsSnapshotCount))
 
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw HistoryStoreError.executeFailed(lastErrorMessage())
@@ -159,7 +198,9 @@ public final class HistoryStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let sql = """
-        SELECT timestamp, volume_path, total_bytes, hard_available_bytes, important_available_bytes, purgeable_bytes, used_bytes
+        SELECT timestamp, volume_path, total_bytes, hard_available_bytes,
+               important_available_bytes, purgeable_bytes, used_bytes,
+               vm_swap_used_bytes, vm_swap_total_bytes, apfs_snapshot_count
         FROM disk_samples
         WHERE timestamp >= ?
         ORDER BY timestamp ASC;
@@ -180,6 +221,9 @@ public final class HistoryStore: @unchecked Sendable {
             let importantAvail = sqlite3_column_int64(stmt, 4)
             let purgeable = sqlite3_column_int64(stmt, 5)
             let used = sqlite3_column_int64(stmt, 6)
+            let swapUsed = sqlite3_column_int64(stmt, 7)
+            let swapTotal = sqlite3_column_int64(stmt, 8)
+            let snapshots = Int(sqlite3_column_int(stmt, 9))
             results.append(DiskSnapshot(
                 timestamp: ts,
                 volumePath: vol,
@@ -187,7 +231,10 @@ public final class HistoryStore: @unchecked Sendable {
                 hardAvailableBytes: hardAvail,
                 importantAvailableBytes: importantAvail,
                 purgeableBytes: purgeable,
-                usedBytes: used
+                usedBytes: used,
+                vmSwapUsedBytes: swapUsed,
+                vmSwapTotalBytes: swapTotal,
+                apfsSnapshotCount: snapshots
             ))
         }
         return results
@@ -265,7 +312,7 @@ public final class HistoryStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let cutoff = now.addingTimeInterval(-Double(retentionDays) * 86400.0).timeIntervalSince1970
-        for table in ["disk_samples", "dir_samples"] {
+        for table in ["disk_samples", "dir_samples", "event_logs"] {
             let sql = "DELETE FROM \(table) WHERE timestamp < ?;"
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {

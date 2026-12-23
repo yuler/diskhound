@@ -1,13 +1,23 @@
 import Foundation
 
+public enum WatchKind: String, Sendable, Codable, CaseIterable {
+    case folder
+    case log
+}
+
 public struct WatchedDirectory: Sendable, Codable, Equatable, Identifiable {
     public var id: String { label + "::" + path }
     public var label: String
     public var path: String
+    public var kind: WatchKind
+    /// Optional size warning threshold in megabytes (especially useful for `log` entries).
+    public var warnMB: Int?
 
-    public init(label: String, path: String) {
+    public init(label: String, path: String, kind: WatchKind = .folder, warnMB: Int? = nil) {
         self.label = label
         self.path = path
+        self.kind = kind
+        self.warnMB = warnMB
     }
 }
 
@@ -26,6 +36,10 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
     /// Optional HTTP POST JSON webhook URL.
     public var alertWebhookURL: String
     public var watchedDirectories: [WatchedDirectory]
+    /// Sudden drop attribution settings.
+    public var spikeDropGB: Double
+    public var spikeWindowMinutes: Int
+    public var spikeCooldownMinutes: Int
 
     public init(
         volumePath: String = "/",
@@ -38,7 +52,10 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
         localNotificationsEnabled: Bool = true,
         alertCommand: String = "",
         alertWebhookURL: String = "",
-        watchedDirectories: [WatchedDirectory] = DiskhoundConfig.defaultWatchedDirectories
+        watchedDirectories: [WatchedDirectory] = DiskhoundConfig.defaultWatchedDirectories,
+        spikeDropGB: Double = 1.0,
+        spikeWindowMinutes: Int = 10,
+        spikeCooldownMinutes: Int = 30
     ) {
         self.volumePath = volumePath
         self.warningGB = warningGB
@@ -51,6 +68,9 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
         self.alertCommand = alertCommand
         self.alertWebhookURL = alertWebhookURL
         self.watchedDirectories = watchedDirectories
+        self.spikeDropGB = spikeDropGB
+        self.spikeWindowMinutes = spikeWindowMinutes
+        self.spikeCooldownMinutes = spikeCooldownMinutes
     }
 
     public static let defaultWatchedDirectories: [WatchedDirectory] = [
@@ -267,11 +287,18 @@ public final class ConfigStore: Sendable {
             if let v = alerts["command"]?.stringValue { cfg.alertCommand = v }
             if let v = alerts["webhook_url"]?.stringValue { cfg.alertWebhookURL = v }
         }
+        if let attribution = doc.tables["attribution"] {
+            if let v = attribution["spike_drop_gb"]?.doubleValue { cfg.spikeDropGB = max(0.1, v) }
+            if let v = attribution["spike_window_minutes"]?.intValue { cfg.spikeWindowMinutes = max(1, v) }
+            if let v = attribution["spike_cooldown_minutes"]?.intValue { cfg.spikeCooldownMinutes = max(1, v) }
+        }
         if let dirs = doc.arrayTables["watched_directories"] {
             cfg.watchedDirectories = dirs.compactMap { entry in
                 guard let label = entry["label"]?.stringValue,
                       let path = entry["path"]?.stringValue else { return nil }
-                return WatchedDirectory(label: label, path: path)
+                let kind = entry["kind"]?.stringValue.flatMap(WatchKind.init(rawValue:)) ?? .folder
+                let warnMB = entry["warn_mb"]?.intValue
+                return WatchedDirectory(label: label, path: path, kind: kind, warnMB: warnMB)
             }
         }
         let version = doc.tables["general"]?["watched_defaults_version"]?.intValue
@@ -314,12 +341,23 @@ public final class ConfigStore: Sendable {
             "# Optional HTTP POST JSON webhook URL.",
             "webhook_url = \(TOMLCodec.quote(cfg.alertWebhookURL))",
             "",
+            "[attribution]",
+            "spike_drop_gb = \(formatDouble(cfg.spikeDropGB))",
+            "spike_window_minutes = \(cfg.spikeWindowMinutes)",
+            "spike_cooldown_minutes = \(cfg.spikeCooldownMinutes)",
+            "",
         ]
 
         for dir in cfg.watchedDirectories {
             lines.append("[[watched_directories]]")
             lines.append("label = \(TOMLCodec.quote(dir.label))")
             lines.append("path = \(TOMLCodec.quote(dir.path))")
+            if dir.kind != .folder {
+                lines.append("kind = \(TOMLCodec.quote(dir.kind.rawValue))")
+            }
+            if let warnMB = dir.warnMB, warnMB > 0 {
+                lines.append("warn_mb = \(warnMB)")
+            }
             lines.append("")
         }
 
