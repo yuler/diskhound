@@ -17,22 +17,41 @@ struct CleanupsView: View {
 
     var body: some View {
         let l = appState.l10n
+        let t = ThemeTokens.vercel(for: scheme)
         let targets = appState.running == nil ? recipes : []
         VStack(spacing: 9) {
             HStack {
                 Text(l.t("Clear caches", "清理缓存")).font(.system(size: 14, weight: .semibold))
-                Text(summary).font(.system(size: 12)).foregroundStyle(ThemeTokens.vercel(for: scheme).dim)
+                Text(summary).font(.system(size: 12)).foregroundStyle(t.dim)
                     .help(l.t("Includes only measurable cleanup targets.", "仅合计可估算的清理目标。"))
                 Spacer()
                 Button { appState.editingRecipe = .newDraft() } label: {
                     Label(l.t("New cleanup", "新建方案"), systemImage: "plus")
                 }.buttonStyle(VercelButtonStyle()).disabled(appState.running != nil)
             }
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
-                    ForEach(recipes) { recipe in card(recipe) }
+            if recipes.isEmpty {
+                VercelCard(padding: EdgeInsets(top: 24, leading: 20, bottom: 24, trailing: 20)) {
+                    VStack(spacing: 8) {
+                        Text(l.t("No cleanup items configured", "暂无清理项目"))
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(l.t(
+                            "Add a cleanup item above or edit ~/.config/diskhound/cleanup.toml directly.",
+                            "点击右上角新建方案，或直接编辑 ~/.config/diskhound/cleanup.toml。"
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(t.dim)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                Spacer(minLength: 0)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                        ForEach(recipes) { recipe in card(recipe) }
+                    }
                 }
             }
+            configFooter
         }
         .task(id: targets, priority: .utility) {
             guard !targets.isEmpty else { return }
@@ -56,6 +75,39 @@ struct CleanupsView: View {
             let info = description(for: recipe)
             Text([info.title, info.detail, recipe.command].joined(separator: "\n"))
         }
+    }
+
+    private var configFooter: some View {
+        let l = appState.l10n
+        let t = ThemeTokens.vercel(for: scheme)
+        return HStack(spacing: 8) {
+            Text(l.t("Saved in", "清理项目保存在"))
+                .foregroundStyle(t.dim)
+            Button {
+                appState.openCleanupConfigFile()
+            } label: {
+                Text("~/.config/diskhound/cleanup.toml")
+                    .font(.system(size: 11, design: .monospaced))
+                    .underline()
+                    .foregroundStyle(t.dim)
+            }
+            .buttonStyle(.plain)
+            .help(appState.cleanupFileURL.path)
+            Spacer(minLength: 0)
+            Button(l.t("Open config", "打开配置文件")) {
+                appState.openCleanupConfigFile()
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(t.dim)
+            Text("·").foregroundStyle(t.dim.opacity(0.6))
+            Button(l.t("Show in Finder", "在 Finder 中显示")) {
+                appState.revealCleanupConfigInFinder()
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(t.dim)
+        }
+        .font(.system(size: 11))
+        .padding(.top, 2)
     }
 
     private func description(for recipe: CleanupRecipe) -> (title: String, detail: String, custom: Bool) {
@@ -118,6 +170,10 @@ struct CleanupsView: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(recipe.command, forType: .string)
                         }
+                        Button(l.t("Edit", "编辑")) {
+                            appState.editingRecipe = .init(recipe: recipe)
+                        }
+                        .disabled(appState.running != nil)
                     }
                     .frame(height: 14)
                 HStack(spacing: 10) {
@@ -128,10 +184,8 @@ struct CleanupsView: View {
                               ? l.t("No reliable estimate", "无法可靠估算")
                               : l.t("Estimated space for measurable targets", "仅估算可测量的清理目标"))
                     Spacer(minLength: 0)
-                    if info.custom {
-                        Button(l.t("Edit", "编辑")) { appState.editingRecipe = .init(recipe: recipe) }
-                            .buttonStyle(.plain).disabled(appState.running != nil)
-                    }
+                    Button(l.t("Edit", "编辑")) { appState.editingRecipe = .init(recipe: recipe) }
+                        .buttonStyle(.plain).foregroundStyle(t.dim).disabled(appState.running != nil)
                     Group {
                         if appState.running?.id == recipe.id {
                             Button(appState.stopping ? l.t("Stopping…", "停止中…") : l.t("Stop", "停止")) {

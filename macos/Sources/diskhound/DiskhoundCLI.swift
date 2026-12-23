@@ -221,7 +221,7 @@ struct DiskhoundCLI {
             return
         }
 
-        print("Cleanup Recipes (\(service.configStore.paths.recipesFile.path)):")
+        print("Cleanup Config (\(service.configStore.paths.cleanupFile.path)):")
         for r in recipes {
             let est = r.targetPaths.isEmpty ? "n/a" : ByteFormatting.human(DirectoryScanner.estimatePathsBytes(r.targetPaths))
             let idCol = r.id.padding(toLength: 22, withPad: " ", startingAt: 0)
@@ -253,20 +253,20 @@ struct DiskhoundCLI {
         if json {
             struct ConfigResp: Encodable {
                 let configFile: String
-                let recipesFile: String
+                let cleanupFile: String
                 let historyDB: String
                 let config: DiskhoundConfig
             }
             CLIJSON.print(ConfigResp(
                 configFile: paths.configFile.path,
-                recipesFile: paths.recipesFile.path,
+                cleanupFile: paths.cleanupFile.path,
                 historyDB: paths.historyDB.path,
                 config: cfg
             ))
             return
         }
         print("Config file  : \(paths.configFile.path)")
-        print("Recipes file : \(paths.recipesFile.path)")
+        print("Cleanup file : \(paths.cleanupFile.path)")
         print("History DB   : \(paths.historyDB.path)")
         print("")
         print("Volume       : \(cfg.volumePath)")

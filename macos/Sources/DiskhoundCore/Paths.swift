@@ -5,7 +5,8 @@ public struct DiskhoundPaths: Sendable {
     public let dataDirectory: URL
 
     public var configFile: URL { configDirectory.appendingPathComponent("config.toml") }
-    public var recipesFile: URL { configDirectory.appendingPathComponent("recipes.toml") }
+    public var cleanupFile: URL { configDirectory.appendingPathComponent("cleanup.toml") }
+    public var legacyRecipesFile: URL { configDirectory.appendingPathComponent("recipes.toml") }
     public var historyDB: URL { dataDirectory.appendingPathComponent("history.db") }
 
     public init(configDirectory: URL, dataDirectory: URL) {

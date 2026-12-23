@@ -29,8 +29,44 @@ final class DiskhoundCoreTests: XCTestCase {
 
         let recipes = CleanupRecipe.defaultRecipes
         try store.saveRecipes(recipes)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.cleanupFile.path))
         let loadedRecipes = store.loadRecipes()
         XCTAssertEqual(loadedRecipes, recipes)
+    }
+
+    func testCleanupTomlMigrationAndEmptyPersistence() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("diskhound-cleanup-mig-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let paths = DiskhoundPaths(
+            configDirectory: tmp.appendingPathComponent("config"),
+            dataDirectory: tmp.appendingPathComponent("data")
+        )
+        try paths.ensureDirectoriesExist()
+
+        let legacyTOML = """
+        [[recipes]]
+        id = "custom-legacy"
+        name = "Legacy Cleanup"
+        description = "Migrated from recipes.toml"
+        command = "echo clean"
+        target_paths = ["~/tmp"]
+        risk = "moderate"
+        """
+        try legacyTOML.write(to: paths.legacyRecipesFile, atomically: true, encoding: .utf8)
+
+        let store = ConfigStore(paths: paths)
+        let migrated = store.loadRecipes()
+        XCTAssertEqual(migrated.count, 1)
+        XCTAssertEqual(migrated[0].id, "custom-legacy")
+        XCTAssertEqual(migrated[0].risk, .moderate)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.cleanupFile.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.legacyRecipesFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.configDirectory.appendingPathComponent("recipes.toml.bak").path))
+
+        // Deleting all cleanup items must keep cleanup.toml empty instead of resurrecting defaults.
+        try store.saveRecipes([])
+        XCTAssertEqual(store.loadRecipes(), [])
     }
 
     func testAlertEvaluatorEscalationCooldownAndRecovery() {
