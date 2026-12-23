@@ -5,7 +5,7 @@ import DiskhoundCore
 struct L10n: Sendable {
     let language: InterfaceLanguage
 
-    var isChinese: Bool { language == .chinese }
+    var isChinese: Bool { language.resolved == .chinese }
 
     func t(_ en: String, _ zh: String) -> String {
         isChinese ? zh : en

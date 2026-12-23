@@ -4,7 +4,31 @@ import DiskhoundCore
 
 extension SettingsView {
     var directories: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let deniedFolders = appState.config.watchedDirectories.filter { appState.needsPermission($0) }
+        return VStack(alignment: .leading, spacing: 12) {
+            if let firstDenied = deniedFolders.first {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(t.warn)
+                    Text(l.t(
+                        "Some folders need macOS permission to scan.",
+                        "部分目录需要 macOS 访问权限才能扫描。"
+                    ))
+                    .foregroundStyle(t.fg)
+                    Spacer()
+                    Button(l.t("Grant access…", "去授权…")) {
+                        appState.access.prompt = firstDenied
+                    }
+                    .buttonStyle(VercelButtonStyle())
+                }
+                .font(.system(size: 11))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(t.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(t.warn.opacity(0.35), lineWidth: 1)
+                )
+            }
             card {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -13,12 +37,12 @@ extension SettingsView {
                             HairlineDivider()
                         }
                     }
-                }.scrollIndicators(.never).frame(height: min(184, CGFloat(appState.config.watchedDirectories.count) * 46))
+                }.scrollIndicators(.never).frame(height: min(deniedFolders.isEmpty ? 184 : 140, CGFloat(appState.config.watchedDirectories.count) * 41))
                 HStack {
                     Button(action: addFolder) { Label(l.t("Add folder", "添加目录"), systemImage: "plus") }
                     Spacer()
                     Text(l.t("\(appState.config.watchedDirectories.count) folders", "\(appState.config.watchedDirectories.count) 个目录"))
-                }.buttonStyle(.plain).frame(height: 45)
+                }.buttonStyle(.plain).frame(height: 40)
             }
             Text(l.t("Home and the menu bar show the three fastest-growing folders over 24 hours.",
                      "主页和菜单栏显示过去 24 小时增长最多的三个目录。")).foregroundStyle(t.dim)
@@ -45,7 +69,7 @@ extension SettingsView {
                 next.watchedDirectories.removeAll { $0.id == folder.id }
                 appState.saveConfig(next)
             }.buttonStyle(.plain)
-        }.frame(height: 45)
+        }.frame(height: 40)
     }
 
     private func addFolder() {
@@ -63,24 +87,7 @@ extension SettingsView {
     }
 
     var alerts: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            card {
-                row(l.t("Low space notifications", "低于阈值时通知我")) {
-                    VercelToggle(isOn: config(\.localNotificationsEnabled))
-                }
-                HairlineDivider()
-                row(l.t("Channels", "通知渠道")) {
-                    Button(l.t("Local, command, webhook…", "本地通知、命令与 Webhook…")) { editingChannels = true }
-                        .buttonStyle(.plain)
-                }
-                HairlineDivider()
-                interval(l.t("Cooldown", "通知冷却时间"), \.cooldownMinutes, [15, 30, 60], l.t("min", "分钟"))
-            }
-            Text(l.t("Change both thresholds under Monitoring.", "在监控页调整警告和严重阈值。")).foregroundStyle(t.dim)
-            Button(l.t("Send test", "发送测试")) { Task { await appState.sendTestAlert() } }
-                .buttonStyle(VercelButtonStyle())
-            if let status = appState.testAlertStatus { Text(status).lineLimit(2).help(status) }
-        }
+        AlertsSettingsSection(appState: appState)
     }
 
     var configFiles: some View {
@@ -107,31 +114,147 @@ extension SettingsView {
     }
 }
 
-struct AlertChannels: View {
-    let appState: AppState
-    @Environment(\.dismiss) private var dismiss
+struct AlertsSettingsSection: View {
+    @Bindable var appState: AppState
+    @Environment(\.colorScheme) private var scheme
     @State private var command = ""
     @State private var webhook = ""
+    @State private var savedHint = false
+
+    private var l: L10n { appState.l10n }
+    private var t: ThemeTokens { .vercel(for: scheme) }
+    private var hasUnsavedChanges: Bool {
+        command != appState.config.alertCommand || webhook != appState.config.alertWebhookURL
+    }
+
     var body: some View {
-        let l = appState.l10n
         VStack(alignment: .leading, spacing: 12) {
-            Text(l.t("Additional alert channels", "其他告警渠道")).font(.headline)
-            TextField(l.t("Command hook", "命令钩子"), text: $command)
-            SecureField("Webhook URL", text: $webhook)
-            HStack {
-                Spacer()
-                Button(l.t("Cancel", "取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(l.t("Save", "保存")) {
-                    var next = appState.config
-                    next.alertCommand = command
-                    next.alertWebhookURL = webhook
-                    appState.saveConfig(next)
-                    dismiss()
-                }.keyboardShortcut(.defaultAction)
+            if appState.config.localNotificationsEnabled && appState.notificationAuthStatus == .denied {
+                HStack(spacing: 8) {
+                    Image(systemName: "bell.slash.fill").foregroundStyle(t.warn)
+                    Text(l.t(
+                        "Notifications are disabled for Diskhound in System Settings.",
+                        "系统设置中未允许 Diskhound 发送通知。"
+                    ))
+                    Spacer()
+                    Button(l.t("Open Settings", "打开设置")) {
+                        appState.openNotificationSettings()
+                    }
+                    .buttonStyle(VercelButtonStyle())
+                }
+                .font(.system(size: 11))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(t.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(t.warn.opacity(0.35), lineWidth: 1)
+                )
             }
-        }.padding(20).frame(width: 400).onAppear {
+
+            VercelCard(padding: EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)) {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(l.t("Low space notifications", "低于阈值时通知我"))
+                        Spacer()
+                        VercelToggle(isOn: Binding(
+                            get: { appState.config.localNotificationsEnabled },
+                            set: { value in
+                                var next = appState.config
+                                next.localNotificationsEnabled = value
+                                appState.saveConfig(next)
+                                if value { Task { await appState.refreshNotificationStatus() } }
+                            }
+                        ))
+                    }.frame(height: 38)
+                    HairlineDivider()
+                    HStack {
+                        Text(l.t("Cooldown", "通知冷却时间"))
+                        Spacer()
+                        VercelValueGroup(
+                            items: Set([15, 30, 60, appState.config.cooldownMinutes]).sorted(),
+                            selection: Binding(
+                                get: { appState.config.cooldownMinutes },
+                                set: { value in
+                                    var next = appState.config
+                                    next.cooldownMinutes = value
+                                    appState.saveConfig(next)
+                                }
+                            ),
+                            compact: true,
+                            help: { "\($0) \(l.t("min", "分钟"))" }
+                        ) { n in
+                            Text("\(n)m")
+                        }
+                    }.frame(height: 38)
+                    HairlineDivider()
+                    HStack(spacing: 12) {
+                        Text(l.t("Command hook", "命令钩子"))
+                            .frame(width: 96, alignment: .leading)
+                        TextField(l.t("Optional shell command", "可选 Shell 命令"), text: $command)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                    }.frame(height: 38)
+                    HairlineDivider()
+                    HStack(spacing: 12) {
+                        Text("Webhook URL")
+                            .frame(width: 96, alignment: .leading)
+                        TextField("https://…", text: $webhook)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                    }.frame(height: 38)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button(l.t("Save", "保存")) {
+                    saveChannels()
+                }
+                .buttonStyle(VercelButtonStyle(variant: .primary))
+                .disabled(!hasUnsavedChanges)
+
+                Button(l.t("Send test", "发送测试")) {
+                    if hasUnsavedChanges { saveChannels() }
+                    Task { await appState.sendTestAlert() }
+                }
+                .buttonStyle(VercelButtonStyle())
+
+                if savedHint {
+                    Label(l.t("Saved", "已保存"), systemImage: "checkmark")
+                        .font(.system(size: 11))
+                        .foregroundStyle(t.dim)
+                } else if let status = appState.testAlertStatus {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(t.dim)
+                        .lineLimit(2)
+                        .help(status)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .onAppear {
             command = appState.config.alertCommand
             webhook = appState.config.alertWebhookURL
+            Task { await appState.refreshNotificationStatus() }
+        }
+        .onChange(of: appState.config.alertCommand) { _, newValue in
+            if command != newValue { command = newValue }
+        }
+        .onChange(of: appState.config.alertWebhookURL) { _, newValue in
+            if webhook != newValue { webhook = newValue }
+        }
+    }
+
+    private func saveChannels() {
+        var next = appState.config
+        next.alertCommand = command
+        next.alertWebhookURL = webhook
+        appState.saveConfig(next)
+        savedHint = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            savedHint = false
         }
     }
 }

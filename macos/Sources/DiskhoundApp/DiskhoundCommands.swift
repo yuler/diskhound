@@ -20,7 +20,8 @@ struct DiskhoundCommands: Commands {
         CommandGroup(replacing: .appSettings) {
             Button(l.t("Settings…", "设置…")) { show(.settings) }.keyboardShortcut(",")
             Button(l.t("Keyboard Shortcuts…", "快捷键…")) {
-                show(.settings)
+                openWindow(id: "dashboard")
+                NSApp.activate(ignoringOtherApps: true)
                 appState.showShortcuts = true
             }
         }
@@ -34,7 +35,8 @@ struct DiskhoundCommands: Commands {
         }
         CommandGroup(after: .sidebar) {
             Button(l.tab(.home)) { show(.home) }.keyboardShortcut("1")
-            Button(l.tab(.cleanups)) { show(.cleanups) }.keyboardShortcut("3")
+            Button(l.tab(.cleanups)) { show(.cleanups) }.keyboardShortcut("2")
+            Button(l.tab(.settings)) { show(.settings) }.keyboardShortcut("3")
             Divider()
             Button(l.t("Scan Now", "立即扫描")) {
                 Task { await appState.manualScan() }

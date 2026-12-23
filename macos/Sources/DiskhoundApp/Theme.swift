@@ -193,54 +193,198 @@ struct VercelSegmentedControl<Item: Hashable & Identifiable>: View {
     }
 }
 
+struct VercelValueGroup<Value: Hashable, LabelContent: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicator
+    let items: [Value]
+    @Binding var selection: Value
+    var compact: Bool = false
+    var isDisabled: (Value) -> Bool = { _ in false }
+    var help: (Value) -> String = { _ in "" }
+    @ViewBuilder let label: (Value) -> LabelContent
+
+    var body: some View {
+        let t = ThemeTokens.vercel(for: colorScheme)
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                let isSelected = selection == item
+                let disabled = isDisabled(item)
+                let tip = help(item)
+                Button {
+                    selection = item
+                } label: {
+                    label(item)
+                        .font(.system(size: compact ? 11 : 12, weight: isSelected ? .semibold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? t.fg : t.dim)
+                        .frame(minWidth: compact ? 26 : 30, minHeight: compact ? 21 : 22)
+                        .padding(.horizontal, compact ? 6 : 7)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: t.radiusBtn, style: .continuous)
+                                    .fill(t.surfaceStrong)
+                                    .matchedGeometryEffect(id: "selected", in: indicator)
+                            }
+                        }
+                        .opacity(disabled ? 0.35 : 1)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .help(tip)
+                .accessibilityLabel(tip)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
+        .padding(2)
+        .background(t.surface, in: RoundedRectangle(cornerRadius: t.radiusBtn + 2, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: t.radiusBtn + 2, style: .continuous)
+                .strokeBorder(t.line, lineWidth: 1)
+        )
+    }
+}
+
+private struct GaugeArcShape: Shape {
+    var progress: Double
+    let arcSpan: Double
+    let startAngle: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let clamped = min(1, max(0, progress))
+        guard clamped > 0 else { return Path() }
+        let radius = min(rect.width, rect.height) / 2
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let start = Angle.degrees(startAngle)
+        let end = Angle.degrees(startAngle + clamped * arcSpan * 360.0)
+        var path = Path()
+        path.addArc(center: center, radius: radius, startAngle: start, endAngle: end, clockwise: false)
+        return path
+    }
+}
+
 struct HeadroomRingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealed = false
     @Environment(\.colorScheme) private var colorScheme
+    @State private var displayedRatio: Double
     let usedRatio: Double
     let valueText: String
     let subtitle: String
     var size: CGFloat = 108
+    var hasData: Bool = true
+    var animateFromZero: Bool = true
+
+    private let arcSpan: Double = 260.0 / 360.0
+    private let startAngle: Double = 140.0
+
+    init(
+        usedRatio: Double,
+        valueText: String,
+        subtitle: String,
+        size: CGFloat = 108,
+        hasData: Bool = true,
+        animateFromZero: Bool = true
+    ) {
+        self.usedRatio = usedRatio
+        self.valueText = valueText
+        self.subtitle = subtitle
+        self.size = size
+        self.hasData = hasData
+        self.animateFromZero = animateFromZero
+        let clamped = min(1, max(0, usedRatio))
+        _displayedRatio = State(initialValue: (!animateFromZero && hasData) ? clamped : 0)
+    }
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
         let clamped = min(1, max(0, usedRatio))
-        let lineWidth: CGFloat = size >= 100 ? 7 : 6
+        let lineWidth: CGFloat = size >= 100 ? 4 : 3.5
 
         ZStack {
-            Circle()
-                .stroke(t.track, lineWidth: lineWidth)
-            Circle()
-                .trim(from: 0, to: revealed || reduceMotion ? clamped : 0)
+            GaugeArcShape(progress: 1, arcSpan: arcSpan, startAngle: startAngle)
+                .stroke(
+                    t.track,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: [2, 5])
+                )
+            GaugeArcShape(progress: displayedRatio, arcSpan: arcSpan, startAngle: startAngle)
                 .stroke(t.fill, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(reduceMotion ? nil : .smooth(duration: 0.65), value: revealed)
-                .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: clamped)
-                .onAppear { revealed = true }
 
-            ScanSweep(lineWidth: lineWidth)
-            VStack(spacing: 2) {
+            ScanSweep(lineWidth: lineWidth, arcSpan: arcSpan, startAngle: startAngle)
+            VStack(spacing: 3) {
                 Text(valueText)
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: valueText)
-                    .font(.system(size: size >= 100 ? 24 : 17, weight: .bold))
+                    .font(.system(size: size >= 100 ? 21 : 15, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(t.fg)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Text(subtitle)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 9.5, weight: .regular))
                     .foregroundStyle(t.dim)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 12)
         }
         .frame(width: size, height: size)
+        .onAppear {
+            guard hasData else { return }
+            if reduceMotion || !animateFromZero {
+                displayedRatio = clamped
+            } else {
+                displayedRatio = 0
+                DispatchQueue.main.async {
+                    withAnimation(.smooth(duration: 0.7)) {
+                        displayedRatio = clamped
+                    }
+                }
+            }
+        }
+        .onChange(of: clamped) { _, next in
+            guard hasData else { return }
+            if reduceMotion {
+                displayedRatio = next
+            } else {
+                withAnimation(.smooth(duration: 0.45)) {
+                    displayedRatio = next
+                }
+            }
+        }
+        .onChange(of: hasData) { _, ready in
+            guard ready else { return }
+            if reduceMotion {
+                displayedRatio = clamped
+            } else {
+                DispatchQueue.main.async {
+                    withAnimation(.smooth(duration: 0.7)) {
+                        displayedRatio = clamped
+                    }
+                }
+            }
+        }
     }
 }
 
 struct HairlineProgressBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @State private var displayedProgress: Double
     let progress: Double
+    var hasData: Bool = true
+    var animateFromZero: Bool = true
+
+    init(progress: Double, hasData: Bool = true, animateFromZero: Bool = true) {
+        self.progress = progress
+        self.hasData = hasData
+        self.animateFromZero = animateFromZero
+        let clamped = min(1, max(0, progress))
+        _displayedProgress = State(initialValue: (!animateFromZero && hasData) ? clamped : 0)
+    }
 
     var body: some View {
         let t = ThemeTokens.vercel(for: colorScheme)
@@ -250,10 +394,45 @@ struct HairlineProgressBar: View {
                 Capsule().fill(t.track)
                 Capsule()
                     .fill(t.fill)
-                    .frame(width: clamped > 0 ? max(4, geo.size.width * clamped) : 0)
+                    .frame(width: displayedProgress > 0 ? max(4, geo.size.width * displayedProgress) : 0)
             }
         }
         .frame(height: 5)
+        .onAppear {
+            guard hasData else { return }
+            if reduceMotion || !animateFromZero {
+                displayedProgress = clamped
+            } else {
+                displayedProgress = 0
+                DispatchQueue.main.async {
+                    withAnimation(.smooth(duration: 0.7)) {
+                        displayedProgress = clamped
+                    }
+                }
+            }
+        }
+        .onChange(of: clamped) { _, next in
+            guard hasData else { return }
+            if reduceMotion {
+                displayedProgress = next
+            } else {
+                withAnimation(.smooth(duration: 0.45)) {
+                    displayedProgress = next
+                }
+            }
+        }
+        .onChange(of: hasData) { _, ready in
+            guard ready else { return }
+            if reduceMotion {
+                displayedProgress = clamped
+            } else {
+                DispatchQueue.main.async {
+                    withAnimation(.smooth(duration: 0.7)) {
+                        displayedProgress = clamped
+                    }
+                }
+            }
+        }
     }
 }
 

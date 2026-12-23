@@ -73,6 +73,7 @@ struct UpdateSettings: View {
             Toggle(l.t("Download updates in the background", "在后台下载更新"), isOn: $updates.downloads)
                 .disabled(!updates.configured || !updates.automatic)
             UpdateButton(appState: appState)
+                .buttonStyle(VercelButtonStyle())
             if !updates.configured {
                 Text(l.t("Automatic updates require a release build.", "正式发行版支持自动更新。")).foregroundStyle(.secondary)
             }
@@ -95,21 +96,157 @@ struct AboutSettings: View {
 }
 
 struct CLIInstaller: View {
+    private enum CLIStatus: Equatable {
+        case notInstalled
+        case installedCurrent
+        case installedOther
+    }
+
     let l: L10n
+    @Environment(\.colorScheme) private var scheme
+    @State private var status: CLIStatus = .notInstalled
     @State private var message = ""
+    @State private var confirmOverwrite = false
+
+    private var linkURL: URL {
+        DiskhoundPaths.realHomeDirectory()
+            .appendingPathComponent(".local/bin")
+            .appendingPathComponent("diskhound")
+    }
+
+    private var bundledCLIURL: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/diskhound")
+    }
+
     var body: some View {
-        Button(l.t("Install CLI in ~/.local/bin", "安装命令行工具到 ~/.local/bin")) {
-            let dir = DiskhoundPaths.realHomeDirectory().appendingPathComponent(".local/bin")
-            let target = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/diskhound")
-            do {
-                let fm = FileManager.default
-                guard fm.isExecutableFile(atPath: target.path) else { throw CocoaError(.fileNoSuchFile) }
-                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                try fm.createSymbolicLink(at: dir.appendingPathComponent("diskhound"), withDestinationURL: target)
-                message = l.t("Installed", "安装完成")
-            } catch { message = error.localizedDescription }
+        let t = ThemeTokens.vercel(for: scheme)
+        VStack(alignment: .leading, spacing: 8) {
+            switch status {
+            case .installedCurrent:
+                VercelCard(padding: EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(t.accent)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(l.t("CLI installed", "命令行工具已安装"))
+                                .font(.system(size: 12, weight: .medium))
+                            Text("~/.local/bin/diskhound")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(t.dim)
+                        }
+                        Spacer()
+                        Button(l.t("Uninstall", "卸载")) {
+                            uninstall()
+                        }
+                        .buttonStyle(VercelButtonStyle())
+                    }
+                }
+
+            case .installedOther:
+                VercelCard(padding: EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.circle")
+                            .foregroundStyle(t.warn)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(l.t("CLI points to another location", "命令行工具指向其他路径"))
+                                .font(.system(size: 12, weight: .medium))
+                            Text("~/.local/bin/diskhound")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(t.dim)
+                        }
+                        Spacer()
+                        Button(l.t("Update link", "更新链接")) {
+                            install(overwrite: false)
+                        }
+                        .buttonStyle(VercelButtonStyle())
+                        Button(l.t("Uninstall", "卸载")) {
+                            uninstall()
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(t.dim)
+                    }
+                }
+
+            case .notInstalled:
+                Button(l.t("Install CLI in ~/.local/bin", "安装命令行工具到 ~/.local/bin")) {
+                    install(overwrite: false)
+                }
+                .buttonStyle(VercelButtonStyle())
+            }
+
+            if !message.isEmpty {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(t.dim)
+            }
         }
-        Text(message).font(.caption)
+        .onAppear { refreshStatus() }
+        .alert(l.t("Overwrite existing CLI?", "覆盖已存在的命令行工具？"), isPresented: $confirmOverwrite) {
+            Button(l.t("Cancel", "取消"), role: .cancel) {}
+            Button(l.t("Overwrite", "覆盖"), role: .destructive) {
+                install(overwrite: true)
+            }
+        } message: {
+            Text(l.t(
+                "A file named \"diskhound\" already exists in ~/.local/bin. Do you want to replace it?",
+                "~/.local/bin 中已存在名为 \"diskhound\" 的文件，是否覆盖？"
+            ))
+        }
+    }
+
+    private func refreshStatus() {
+        let fm = FileManager.default
+        let link = linkURL
+        let exists = fm.fileExists(atPath: link.path) || (try? fm.attributesOfItem(atPath: link.path)) != nil
+        guard exists else {
+            status = .notInstalled
+            return
+        }
+        if let dest = try? fm.destinationOfSymbolicLink(atPath: link.path) {
+            let resolvedDest = URL(fileURLWithPath: dest, relativeTo: link.deletingLastPathComponent())
+                .standardizedFileURL.path
+            let expected = bundledCLIURL.standardizedFileURL.path
+            if resolvedDest == expected && fm.isExecutableFile(atPath: expected) {
+                status = .installedCurrent
+                return
+            }
+        }
+        status = .installedOther
+    }
+
+    private func install(overwrite: Bool) {
+        let link = linkURL
+        let dir = link.deletingLastPathComponent()
+        let target = bundledCLIURL
+        let fm = FileManager.default
+        do {
+            guard fm.isExecutableFile(atPath: target.path) else { throw CocoaError(.fileNoSuchFile) }
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let exists = fm.fileExists(atPath: link.path) || (try? fm.attributesOfItem(atPath: link.path)) != nil
+            if exists {
+                guard overwrite else {
+                    confirmOverwrite = true
+                    return
+                }
+                try fm.removeItem(at: link)
+            }
+            try fm.createSymbolicLink(at: link, withDestinationURL: target)
+            message = l.t("Installed", "安装完成")
+            refreshStatus()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    private func uninstall() {
+        let fm = FileManager.default
+        do {
+            try fm.removeItem(at: linkURL)
+            message = l.t("Uninstalled", "已卸载")
+            refreshStatus()
+        } catch {
+            message = error.localizedDescription
+        }
     }
 }
 
@@ -120,7 +257,9 @@ struct UpdateSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             AboutSettings(appState: appState)
             UpdateSettings(appState: appState)
-            Button(appState.l10n.t("Done", "完成")) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(appState.l10n.t("Done", "完成")) { dismiss() }
+                .buttonStyle(VercelButtonStyle())
+                .keyboardShortcut(.cancelAction)
         }.padding(20)
     }
 }

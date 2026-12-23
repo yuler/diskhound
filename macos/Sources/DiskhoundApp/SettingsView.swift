@@ -32,16 +32,12 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     var l: L10n { appState.l10n }
     var t: ThemeTokens { .vercel(for: scheme) }
-    @State var editingChannels = false
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 heading(l.t("App", "应用"))
                 navigation(.general)
-                Button { appState.showShortcuts = true } label: {
-                    sidebarLabel(l.t("Shortcuts", "快捷键"), "keyboard")
-                }
                 heading("Diskhound")
                 ForEach(SettingsSection.allCases.dropFirst(), id: \.self) { navigation($0) }
                 Spacer()
@@ -63,7 +59,6 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .animation(reduced ? nil : .easeOut(duration: 0.16), value: appState.settingsSection)
         }
-        .sheet(isPresented: $editingChannels) { AlertChannels(appState: appState) }
     }
 
     private func heading(_ title: String) -> some View {
@@ -98,7 +93,7 @@ struct SettingsView: View {
             Text(label)
             Spacer()
             content().accessibilityLabel(label)
-        }.frame(height: 45)
+        }.frame(height: 40)
     }
 
     func config<Value>(_ key: WritableKeyPath<DiskhoundConfig, Value>) -> Binding<Value> {
@@ -112,6 +107,47 @@ struct SettingsView: View {
     private var general: some View {
         Group {
             card {
+                row(l.t("Theme", "外观主题")) {
+                    VercelValueGroup(
+                        items: AppTheme.allCases,
+                        selection: $appState.appTheme,
+                        help: { themeLabel($0) }
+                    ) { theme in
+                        Image(systemName: themeIcon(theme))
+                    }
+                }
+                HairlineDivider()
+                row(l.t("Language", "界面语言")) {
+                    VercelValueGroup(
+                        items: InterfaceLanguage.allCases,
+                        selection: $appState.interfaceLanguage,
+                        help: { languageLabel($0) }
+                    ) { lang in
+                        switch lang {
+                        case .system:
+                            Image(systemName: "globe")
+                        case .english:
+                            Text("🇺🇸").font(.system(size: 13))
+                        case .chinese:
+                            Text("🇨🇳").font(.system(size: 13))
+                        }
+                    }
+                }
+                HairlineDivider()
+                row(l.t("Capacity units", "容量单位")) {
+                    VercelValueGroup(
+                        items: CapacityUnitMode.allCases,
+                        selection: $appState.capacityUnitMode,
+                        help: { $0.rawValue }
+                    ) { mode in
+                        HStack(spacing: 4) {
+                            Image(systemName: mode == .decimal ? "10.circle" : "2.circle")
+                            Text(mode == .decimal ? "GB" : "GiB")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                    }
+                }
+                HairlineDivider()
                 row(l.t("Launch at login", "登录时启动")) {
                     VercelToggle(isOn: Binding(get: { appState.launchAtLogin }, set: { appState.setLaunchAtLogin($0) }))
                 }
@@ -121,40 +157,74 @@ struct SettingsView: View {
                 }
                 HairlineDivider()
                 row(l.t("Show in Dock", "程序坞显示图标")) { VercelToggle(isOn: $appState.showInDock) }
-                HairlineDivider()
-                row(l.t("Capacity units", "容量单位")) {
-                    Picker("", selection: $appState.capacityUnitMode) {
-                        ForEach(CapacityUnitMode.allCases) { Text($0.rawValue).tag($0) }
-                    }.labelsHidden().frame(width: 122)
-                }
-                HairlineDivider()
-                row(l.t("Language", "界面语言")) {
-                    Picker("", selection: $appState.interfaceLanguage) {
-                        ForEach(InterfaceLanguage.allCases) { Text($0.rawValue).tag($0) }
-                    }.labelsHidden().frame(width: 122)
-                }
             }
             HStack {
-                Text(l.t("Shortcuts apply while Diskhound is active.", "快捷键仅在 Diskhound 位于前台时生效。"))
-                    .foregroundStyle(t.dim)
+                Button { appState.showShortcuts = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "keyboard")
+                        Text(l.t("Shortcuts", "快捷键"))
+                        Text("?")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(t.dim)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(t.surfaceStrong, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+                .buttonStyle(VercelButtonStyle())
                 Spacer()
-                Button(l.t("About & updates…", "关于与更新…")) { appState.showUpdates = true }
-                    .buttonStyle(.plain)
-            }.font(.system(size: 11))
+                Button { appState.showUpdates = true } label: {
+                    Label(l.t("Check for updates…", "检查更新…"), systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(VercelButtonStyle())
+            }
         }
     }
 
-    func interval(_ label: String, _ key: WritableKeyPath<DiskhoundConfig, Int>, _ options: [Int], _ suffix: String) -> some View {
-        row(label) {
-            Picker("", selection: config(key)) {
-                ForEach(Set(options + [appState.config[keyPath: key]]).sorted(), id: \.self) { n in
+    private func themeIcon(_ theme: AppTheme) -> String {
+        switch theme {
+        case .system: "laptopcomputer"
+        case .dark: "moon"
+        case .light: "sun.max"
+        }
+    }
+
+    private func themeLabel(_ theme: AppTheme) -> String {
+        switch theme {
+        case .system: l.t("System", "跟随系统")
+        case .dark: l.t("Dark", "深色")
+        case .light: l.t("Light", "浅色")
+        }
+    }
+
+    private func languageLabel(_ lang: InterfaceLanguage) -> String {
+        switch lang {
+        case .system: l.t("System", "跟随系统")
+        case .english: "English"
+        case .chinese: "简体中文"
+        }
+    }
+
+    func interval(_ label: String, _ key: WritableKeyPath<DiskhoundConfig, Int>, _ options: [Int], _ shortSuffix: String, _ fullSuffix: String) -> some View {
+        let values = Set(options + [appState.config[keyPath: key]]).sorted()
+        return row(label) {
+            VercelValueGroup(
+                items: values,
+                selection: config(key),
+                compact: true,
+                help: { n in
                     if key == \.directoryScanIntervalSeconds && n.isMultiple(of: 60) {
-                        Text("\(n / 60) \(l.t("min", "分钟"))").tag(n)
-                    } else {
-                        Text("\(n) \(suffix)").tag(n)
+                        return "\(n / 60) \(l.t("min", "分钟"))"
                     }
+                    return "\(n) \(fullSuffix)"
                 }
-            }.labelsHidden().frame(width: 115)
+            ) { n in
+                if key == \.directoryScanIntervalSeconds && n.isMultiple(of: 60) {
+                    Text("\(n / 60)m")
+                } else {
+                    Text("\(n)\(shortSuffix)")
+                }
+            }
         }
     }
 
@@ -162,12 +232,17 @@ struct SettingsView: View {
         let cfg = appState.config
         let values = Set(options + [cfg[keyPath: key]]).sorted()
         return row(label) {
-            Picker("", selection: config(key)) {
-                ForEach(values, id: \.self) { value in
-                    Text("\(value.formatted()) GiB").tag(value)
-                        .disabled(key == \.warningGB ? value <= cfg.criticalGB : value >= cfg.warningGB)
-                }
-            }.labelsHidden().frame(width: 115)
+            VercelValueGroup(
+                items: values,
+                selection: config(key),
+                compact: true,
+                isDisabled: { value in
+                    key == \.warningGB ? value <= cfg.criticalGB : value >= cfg.warningGB
+                },
+                help: { value in "\(value.formatted()) GiB" }
+            ) { value in
+                Text("\(value.formatted())G")
+            }
         }
     }
 
@@ -178,11 +253,11 @@ struct SettingsView: View {
                 HairlineDivider()
                 threshold(l.t("Critical threshold", "严重阈值"), \.criticalGB, [1, 2, 3, 5, 10, 20])
                 HairlineDivider()
-                interval(l.t("Volume sample", "容量采样"), \.sampleIntervalSeconds, [30, 60, 120], l.t("sec", "秒"))
+                interval(l.t("Volume sample", "容量采样"), \.sampleIntervalSeconds, [30, 60, 120], "s", l.t("sec", "秒"))
                 HairlineDivider()
-                interval(l.t("Folder scan", "目录扫描"), \.directoryScanIntervalSeconds, [300, 600, 1800], l.t("sec", "秒"))
+                interval(l.t("Folder scan", "目录扫描"), \.directoryScanIntervalSeconds, [300, 600, 1800], "s", l.t("sec", "秒"))
                 HairlineDivider()
-                interval(l.t("Chart history", "趋势保留"), \.retentionDays, [30, 60, 90], l.t("days", "天"))
+                interval(l.t("Chart history", "趋势保留"), \.retentionDays, [30, 60, 90], "d", l.t("days", "天"))
             }
             Text(l.t("Volume and folder sizes use separate schedules.", "容量和目录分别定时采样。")).foregroundStyle(t.dim)
         }

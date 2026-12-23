@@ -21,6 +21,30 @@ public enum TrajectoryRange: String, CaseIterable, Identifiable {
     }
 }
 
+public enum AppTheme: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case dark
+    case light
+
+    public var id: String { rawValue }
+
+    public var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
+
+    public var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .dark: return NSAppearance(named: .darkAqua)
+        case .light: return NSAppearance(named: .aqua)
+        }
+    }
+}
+
 public enum CapacityUnitMode: String, CaseIterable, Identifiable {
     case decimal = "GB (1000)"
     case binary = "GiB (1024)"
@@ -29,10 +53,15 @@ public enum CapacityUnitMode: String, CaseIterable, Identifiable {
 }
 
 public enum InterfaceLanguage: String, CaseIterable, Identifiable, Sendable {
+    case system = "system"
     case english = "English"
     case chinese = "简体中文"
 
     public var id: String { rawValue }
+
+    public var resolved: InterfaceLanguage {
+        self == .system ? Self.systemDefault() : self
+    }
 
     public static func systemDefault(preferredLanguages: [String] = Locale.preferredLanguages) -> InterfaceLanguage {
         guard let first = preferredLanguages.first?.lowercased() else {
@@ -61,17 +90,26 @@ final class AppState {
     var selectedRange: TrajectoryRange = .day
     var isScanning: Bool = false
     var scanFeedback = 0
+    var hasAnimatedInitialLoad = false
 
     func manualScan() async {
         guard !isScanning else { return }
         scanFeedback += 1
-        await scanNow()
+        await scanNow(forceDirectories: true, userInitiated: true)
     }
     var lastError: String?
     var testAlertStatus: String?
+    var notificationAuthStatus: UNAuthorizationStatus = .notDetermined
     var launchAtLogin: Bool = false
 
     // Persisted UI preferences
+    var appTheme: AppTheme {
+        didSet {
+            UserDefaults.standard.set(appTheme.rawValue, forKey: "dh.appTheme")
+            applyAppearance()
+        }
+    }
+    var preferredColorScheme: ColorScheme? { appTheme.colorScheme }
     var capacityUnitMode: CapacityUnitMode {
         didSet { UserDefaults.standard.set(capacityUnitMode.rawValue, forKey: "dh.capacityUnitMode") }
     }
@@ -95,8 +133,9 @@ final class AppState {
     private var lastRenderedDockGauge: DiskGaugeState?
     init() {
         let defaults = UserDefaults.standard
+        self.appTheme = defaults.string(forKey: "dh.appTheme").flatMap(AppTheme.init) ?? .system
         self.capacityUnitMode = defaults.string(forKey: "dh.capacityUnitMode").flatMap(CapacityUnitMode.init) ?? .decimal
-        self.interfaceLanguage = defaults.string(forKey: "dh.interfaceLanguage").flatMap(InterfaceLanguage.init) ?? InterfaceLanguage.systemDefault()
+        self.interfaceLanguage = defaults.string(forKey: "dh.interfaceLanguage").flatMap(InterfaceLanguage.init) ?? .system
         if defaults.object(forKey: "dh.showSpaceInMenuBar") != nil {
             self.showSpaceInMenuBar = defaults.bool(forKey: "dh.showSpaceInMenuBar")
         } else {
@@ -109,6 +148,7 @@ final class AppState {
         }
 
         updates.state = self
+        applyAppearance()
         applyDockVisibility()
         updateDockIcon(force: true)
 
@@ -119,9 +159,47 @@ final class AppState {
             self.recipes = svc.configStore.loadRecipes()
             self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
             requestNotificationPermissionIfBundled()
+            Task { await refreshNotificationStatus() }
             startMonitoring()
         } catch {
             self.lastError = error.localizedDescription
+        }
+    }
+
+    func applyAppearance() {
+        guard let app = NSApp else { return }
+        let appearance = appTheme.nsAppearance
+        app.appearance = appearance
+        for window in app.windows {
+            window.appearance = appearance
+        }
+    }
+
+    func relaunchApp() {
+        let bundleURL = Bundle.main.bundleURL
+        guard bundleURL.pathExtension == "app" else {
+            lastError = l10n.t(
+                "Automatic relaunch is only available when running Diskhound.app.",
+                "自动重启仅在运行 Diskhound.app 时可用。"
+            )
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c",
+            "sleep 0.4; /usr/bin/open -n \"$1\"",
+            "_",
+            bundleURL.path,
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            NSApp.terminate(nil)
+        } catch {
+            lastError = l10n.t("Failed to relaunch Diskhound: ", "重启 Diskhound 失败：") + error.localizedDescription
         }
     }
 
@@ -189,49 +267,82 @@ final class AppState {
         wakeTask = Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification).map({ _ in () }) {
                 guard !Task.isCancelled else { break }
-                await self?.scanNow(forceDirectories: false)
+                await self?.scanNow(forceDirectories: false, userInitiated: false)
             }
         }
         monitorTask?.cancel()
         monitorTask = Task { [weak self] in
             guard let self else { return }
-            await self.scanNow(forceDirectories: true)
+            await self.scanNow(forceDirectories: true, userInitiated: false)
             while !Task.isCancelled {
                 let interval = max(10, self.config.sampleIntervalSeconds)
                 try? await Task.sleep(for: .seconds(interval))
                 if Task.isCancelled { break }
-                await self.scanNow(forceDirectories: false)
+                await self.scanNow(forceDirectories: false, userInitiated: false)
             }
         }
     }
 
-    private var pendingScan = false
+    private static let minRescanInterval: TimeInterval = 15
+    private var isSamplingInFlight = false
+    private var pendingForceScan = false
+    private var pendingUserInitiated = false
+    private var lastScanCompletedAt: Date?
     private var wakeTask: Task<Void, Never>?
 
-    func scanNow(forceDirectories: Bool = true) async {
-        if isScanning {
-            pendingScan = pendingScan || forceDirectories
+    func scanNow(forceDirectories: Bool = true, userInitiated: Bool = false) async {
+        if isSamplingInFlight {
+            if forceDirectories || userInitiated {
+                pendingForceScan = pendingForceScan || forceDirectories
+                pendingUserInitiated = pendingUserInitiated || userInitiated
+            }
             return
         }
-        repeat {
-            pendingScan = false
-            await sample(forceDirectories: forceDirectories || isScanning)
-        } while pendingScan
-        isScanning = false
+        if !userInitiated && !forceDirectories,
+           let last = lastScanCompletedAt,
+           Date().timeIntervalSince(last) < Self.minRescanInterval {
+            return
+        }
+
+        isSamplingInFlight = true
+        defer {
+            isSamplingInFlight = false
+            isScanning = false
+        }
+
+        var nextForce = forceDirectories
+        var nextUserInitiated = userInitiated
+
+        while true {
+            pendingForceScan = false
+            pendingUserInitiated = false
+            let showSpinner = nextUserInitiated || snapshot == nil
+            await sample(forceDirectories: nextForce, showSpinner: showSpinner)
+            lastScanCompletedAt = Date()
+
+            guard pendingForceScan || pendingUserInitiated else { break }
+            nextForce = pendingForceScan
+            nextUserInitiated = pendingUserInitiated
+        }
     }
 
-    private func sample(forceDirectories: Bool) async {
+    private func sample(forceDirectories: Bool, showSpinner: Bool) async {
         guard let service else { return }
-        isScanning = true
+        if showSpinner {
+            isScanning = true
+        }
+        let allowed = allowedPaths
 
         do {
             let notifier = Self.makeLocalNotifier()
-            let result = try await service.performTick(
-                forceDirectoryScan: forceDirectories,
-                evaluateAlerts: true,
-                allowedPaths: allowedPaths,
-                localNotifier: notifier
-            )
+            let result = try await Task.detached(priority: showSpinner ? .userInitiated : .utility) {
+                try await service.performTick(
+                    forceDirectoryScan: forceDirectories,
+                    evaluateAlerts: true,
+                    allowedPaths: allowed,
+                    localNotifier: notifier
+                )
+            }.value
             self.config = service.configStore.loadConfig()
             self.recipes = service.configStore.loadRecipes()
             self.snapshot = result.snapshot
@@ -242,6 +353,9 @@ final class AppState {
             reloadHistory()
         } catch {
             self.lastError = error.localizedDescription
+        }
+        if showSpinner {
+            isScanning = false
         }
     }
 
@@ -331,9 +445,49 @@ final class AppState {
         }
     }
 
+    func refreshNotificationStatus() async {
+        guard Bundle.main.bundleIdentifier != nil else {
+            notificationAuthStatus = .notDetermined
+            return
+        }
+        notificationAuthStatus = await Self.currentNotificationAuthorizationStatus()
+    }
+
+    private nonisolated static func currentNotificationAuthorizationStatus() async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
+        }
+    }
+
+    func openNotificationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func sendTestAlert() async {
         guard let service else { return }
         testAlertStatus = l10n.t("Sending...", "发送中...")
+        if config.localNotificationsEnabled && Bundle.main.bundleIdentifier != nil {
+            await refreshNotificationStatus()
+            if notificationAuthStatus == .notDetermined {
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                await refreshNotificationStatus()
+            }
+            if notificationAuthStatus == .denied {
+                let hasOtherChannels = !config.alertCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !config.alertWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if !hasOtherChannels {
+                    testAlertStatus = l10n.t(
+                        "Notifications are disabled in System Settings.",
+                        "系统设置中未开启通知权限。"
+                    )
+                    return
+                }
+            }
+        }
         do {
             let (_, outcome) = try await service.sendTestAlert(allowedPaths: allowedPaths, localNotifier: Self.makeLocalNotifier())
             if outcome.delivered {
@@ -417,14 +571,23 @@ final class AppState {
     }
 
     private static func makeLocalNotifier() -> (@Sendable (String, String) -> Void)? {
-        guard Bundle.main.bundleIdentifier != nil else { return nil }
+        if Bundle.main.bundleIdentifier != nil {
+            return { title, body in
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = body
+                content.sound = .default
+                let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+                UNUserNotificationCenter.current().add(req)
+            }
+        }
         return { title, body in
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            content.sound = .default
-            let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-            UNUserNotificationCenter.current().add(req)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            let escapedTitle = title.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            let escapedBody = body.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            process.arguments = ["-e", "display notification \"\(escapedBody)\" with title \"\(escapedTitle)\""]
+            try? process.run()
         }
     }
 }
