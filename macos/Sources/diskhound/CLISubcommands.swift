@@ -246,7 +246,7 @@ enum CLISubcommands {
         }
         let dest = targetDir.appendingPathComponent("SKILL.md")
         try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
-        try embeddedSkillMarkdown.write(to: dest, atomically: true, encoding: .utf8)
+        try Self.embeddedSkillMarkdown.write(to: dest, atomically: true, encoding: .utf8)
         if json {
             struct SkillResp: Encodable { let installedPath: String }
             CLIJSON.print(SkillResp(installedPath: dest.path))
@@ -254,9 +254,7 @@ enum CLISubcommands {
             print("Installed diskhound Agent Skill to: \(dest.path)")
         }
     }
-}
-
-private let embeddedSkillMarkdown = """
+    private static let embeddedSkillMarkdown = """
 ---
 name: diskhound
 description: Monitor macOS disk headroom, diagnose sudden disk drops (including VM Swap and APFS snapshots), manage watch folders and key logs, and run safe cleanup recipes via the `diskhound` CLI.
@@ -304,3 +302,4 @@ diskhound clean --dry-run <recipe-id>
 diskhound clean --run <recipe-id>
 ```
 """
+}

@@ -285,6 +285,10 @@ public enum AttributionScanner {
         if parts.count >= 5, parts[0] == "private", parts[1] == "var", parts[2] == "folders" {
             return "/private/var/folders/.../" + parts.dropFirst(5).prefix(2).joined(separator: "/")
         }
+        // canonicalPath strips the /private prefix, so temp paths arrive as /var/folders/...
+        if parts.count >= 4, parts[0] == "var", parts[1] == "folders" {
+            return "/var/folders/.../" + parts.dropFirst(4).prefix(2).joined(separator: "/")
+        }
         return "/" + parts.prefix(3).joined(separator: "/")
     }
 
