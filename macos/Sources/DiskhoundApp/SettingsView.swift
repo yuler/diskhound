@@ -242,6 +242,9 @@ struct SettingsView: View {
                 help: { value in "\(value.formatted()) GiB" }
             ) { value in
                 Text("\(value.formatted())G")
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 30)
             }
         }
     }

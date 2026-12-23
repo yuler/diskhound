@@ -35,33 +35,48 @@ final class DiskhoundAppDelegate: NSObject, NSApplicationDelegate, UNUserNotific
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
-            if let onReopen {
-                onReopen()
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        return true
+        guard let onReopen else { return true }
+        onReopen()
+        return false
     }
 }
 
 @main
 struct DiskhoundApp: App {
     @NSApplicationDelegateAdaptor(DiskhoundAppDelegate.self) private var appDelegate
-    @State private var appState = AppState()
+    @State private var appState: AppState
+
+    init() {
+        AppLifecycle.claimInstance()
+        _appState = State(initialValue: AppState())
+    }
+
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
+        Window("Diskhound", id: "dashboard") {
+            DashboardView(appState: appState)
+                .frame(width: 660, height: 420)
+                .ignoresSafeArea(.container, edges: .top)
+                .preferredColorScheme(appState.preferredColorScheme)
+                .onAppear {
+                    appDelegate.onReopen = openHome
+                    appState.applyAppearance()
+                    appState.updateDockIcon(force: true)
+                }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultSize(width: 660, height: 420)
+        .commands { DiskhoundCommands(appState: appState) }
+
         MenuBarExtra {
             MenuBarPopoverView(appState: appState) {
                 openDashboard()
             }
             .preferredColorScheme(appState.preferredColorScheme)
             .onAppear {
-                appDelegate.onReopen = { openDashboard() }
+                appDelegate.onReopen = openHome
                 appState.applyAppearance()
             }
         } label: {
@@ -72,22 +87,11 @@ struct DiskhoundApp: App {
             ))
         }
         .menuBarExtraStyle(.window)
+    }
 
-        Window("Diskhound", id: "dashboard") {
-            DashboardView(appState: appState)
-                .frame(width: 660, height: 420)
-                .ignoresSafeArea(.container, edges: .top)
-                .preferredColorScheme(appState.preferredColorScheme)
-                .onAppear {
-                    appDelegate.onReopen = { openDashboard() }
-                    appState.applyAppearance()
-                    appState.updateDockIcon(force: true)
-                }
-        }
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
-        .defaultSize(width: 660, height: 420)
-        .commands { DiskhoundCommands(appState: appState) }
+    private func openHome() {
+        appState.selectedTab = .home
+        openDashboard()
     }
 
     private func openDashboard() {
@@ -131,10 +135,32 @@ struct DashboardView: View {
         .font(.system(size: 12))
         .foregroundStyle(t.fg)
         .background(t.win)
+        // An AppKit sheet blocks the Quit & Reopen request from System Settings.
+        .disabled(appState.access.prompt != nil)
+        .accessibilityHidden(appState.access.prompt != nil)
+        .overlay {
+            if let folder = appState.access.prompt {
+                Color.black.opacity(0.4)
+                    .ignoresSafeArea()
+                    .onTapGesture { appState.access.prompt = nil }
+                DirectoryAccessPanel(appState: appState, folder: folder)
+                    .foregroundStyle(t.fg)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(t.line))
+                    .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+            }
+        }
         .environment(\.scanFeedback, appState.scanFeedback)
         .onAppear {
             guard keyMonitor == nil else { return }
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                if appState.access.prompt != nil {
+                    if event.keyCode == 53 {
+                        appState.access.prompt = nil
+                        return nil
+                    }
+                    return event
+                }
                 let disallowed: NSEvent.ModifierFlags = [.command, .control, .option]
                 guard event.modifierFlags.intersection(disallowed).isEmpty,
                       event.characters == "?",
@@ -161,10 +187,6 @@ struct DashboardView: View {
             UpdateSheet(appState: appState)
                 .preferredColorScheme(appState.preferredColorScheme)
         }
-        .sheet(item: $appState.access.prompt) { folder in
-            DirectoryAccessSheet(appState: appState, folder: folder)
-                .preferredColorScheme(appState.preferredColorScheme)
-        }
         .sheet(item: $appState.editingRecipe) { draft in
             PlaybookEditorSheet(l10n: l, draft: draft, onSave: { recipe in
                 appState.saveRecipe(recipe)
@@ -184,32 +206,26 @@ struct DashboardView: View {
 struct ScanButton: View {
     @Bindable var appState: AppState
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var spinning = false
 
     var body: some View {
         let l = appState.l10n
         Button { Task { await appState.manualScan() } } label: {
             HStack(spacing: 6) {
-                Image(systemName: "arrow.clockwise")
-                    .frame(width: 12, height: 12)
-                    .rotationEffect(.degrees(spinning ? 360 : 0))
-                    .animation(
-                        spinning ? .linear(duration: 0.85).repeatForever(autoreverses: false) : nil,
-                        value: spinning
-                    )
+                Group {
+                    if appState.isScanning && !reduced {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
                 Text(appState.isScanning ? l.t("Scanning", "扫描中") : l.t("Scan", "扫描"))
             }
             .animation(nil, value: appState.isScanning)
         }
         .buttonStyle(VercelButtonStyle())
         .disabled(appState.isScanning)
-        .onAppear { spinning = appState.isScanning && !reduced }
-        .onChange(of: appState.isScanning) { _, active in
-            spinning = active && !reduced
-        }
-        .onChange(of: reduced) { _, isReduced in
-            spinning = appState.isScanning && !isReduced
-        }
     }
 }
 
