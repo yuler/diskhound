@@ -257,7 +257,8 @@ public final class ConfigStore: Sendable {
         if !fm.fileExists(atPath: paths.configFile.path) {
             try saveConfig(DiskhoundConfig())
         }
-        if !fm.fileExists(atPath: paths.recipesFile.path) {
+        try migrateLegacyRecipesIfNeeded()
+        if !fm.fileExists(atPath: paths.cleanupFile.path) {
             try saveRecipes(CleanupRecipe.defaultRecipes)
         }
     }
@@ -365,14 +366,38 @@ public final class ConfigStore: Sendable {
         try content.write(to: paths.configFile, atomically: true, encoding: .utf8)
     }
 
+    /// Migrates legacy `recipes.toml` to `cleanup.toml` on first run and backs up the old file as `recipes.toml.bak`.
+    public func migrateLegacyRecipesIfNeeded() throws {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: paths.cleanupFile.path),
+              fm.fileExists(atPath: paths.legacyRecipesFile.path) else {
+            return
+        }
+        try paths.ensureDirectoriesExist()
+        let text = try String(contentsOf: paths.legacyRecipesFile, encoding: .utf8)
+        let parsed = parseRecipes(from: text)
+        try saveRecipes(parsed)
+        let backupURL = paths.configDirectory.appendingPathComponent("recipes.toml.bak")
+        if fm.fileExists(atPath: backupURL.path) {
+            try? fm.removeItem(at: backupURL)
+        }
+        try fm.moveItem(at: paths.legacyRecipesFile, to: backupURL)
+    }
+
     public func loadRecipes() -> [CleanupRecipe] {
-        guard let text = try? String(contentsOf: paths.recipesFile, encoding: .utf8) else {
+        try? migrateLegacyRecipesIfNeeded()
+        guard FileManager.default.fileExists(atPath: paths.cleanupFile.path) else {
             return CleanupRecipe.defaultRecipes
         }
+        guard let text = try? String(contentsOf: paths.cleanupFile, encoding: .utf8) else {
+            return []
+        }
+        return parseRecipes(from: text)
+    }
+
+    private func parseRecipes(from text: String) -> [CleanupRecipe] {
         let doc = TOMLCodec.parse(text)
-        guard let rawList = doc.arrayTables["recipes"] else {
-            return CleanupRecipe.defaultRecipes
-        }
+        let rawList = doc.arrayTables["cleanups"] ?? doc.arrayTables["recipes"] ?? []
         return rawList.compactMap { entry in
             guard let id = entry["id"]?.stringValue,
                   let name = entry["name"]?.stringValue,
@@ -395,13 +420,14 @@ public final class ConfigStore: Sendable {
     public func saveRecipes(_ recipes: [CleanupRecipe]) throws {
         try paths.ensureDirectoriesExist()
         var lines: [String] = [
-            "# diskhound cleanup recipes",
-            "# Run explicitly via Diskhound.app -> Cleanups or `diskhound clean --run <id>`.",
+            "# diskhound cleanup configuration",
+            "# Editable by hand or via Diskhound.app -> Cleanups (changes stay in sync).",
+            "# Run explicitly via Diskhound.app or `diskhound clean --run <id>`.",
             "",
         ]
 
         for r in recipes {
-            lines.append("[[recipes]]")
+            lines.append("[[cleanups]]")
             lines.append("id = \(TOMLCodec.quote(r.id))")
             lines.append("name = \(TOMLCodec.quote(r.name))")
             lines.append("description = \(TOMLCodec.quote(r.description))")
@@ -412,7 +438,7 @@ public final class ConfigStore: Sendable {
         }
 
         let content = lines.joined(separator: "\n")
-        try content.write(to: paths.recipesFile, atomically: true, encoding: .utf8)
+        try content.write(to: paths.cleanupFile, atomically: true, encoding: .utf8)
     }
 
     private func formatDouble(_ v: Double) -> String {

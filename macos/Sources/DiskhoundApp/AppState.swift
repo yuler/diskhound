@@ -70,6 +70,8 @@ final class AppState {
 
     private(set) var service: WatchdogService?
     private var monitorTask: Task<Void, Never>?
+    private var configWatcher: ConfigDirectoryWatcher?
+    private var activeTask: Task<Void, Never>?
     private var lastRenderedDockGauge: DiskGaugeState?
     init() {
         let defaults = UserDefaults.standard
@@ -101,6 +103,16 @@ final class AppState {
             requestNotificationPermissionIfBundled()
             Task { await refreshNotificationStatus() }
             startMonitoring()
+            configWatcher = ConfigDirectoryWatcher(directory: svc.configStore.paths.configDirectory) { [weak self] in
+                self?.reloadFromDisk()
+            }
+            activeTask = Task { [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification).map({ _ in () }) {
+                    guard !Task.isCancelled else { break }
+                    self?.reloadRecipesFromDisk()
+                    await self?.refreshPermissionsIfNeeded()
+                }
+            }
         } catch {
             self.lastError = error.localizedDescription
         }
@@ -333,35 +345,7 @@ final class AppState {
         }
     }
 
-    func saveRecipe(_ recipe: CleanupRecipe) {
-        guard let service else { return }
-        var updated = recipes
-        if let idx = updated.firstIndex(where: { $0.id == recipe.id }) {
-            updated[idx] = recipe
-        } else {
-            updated.append(recipe)
-        }
-        do {
-            try service.configStore.saveRecipes(updated)
-            self.recipes = updated
-            self.lastError = nil
-        } catch {
-            self.lastError = error.localizedDescription
-        }
-    }
-
-    func deleteRecipe(id: String) {
-        guard let service else { return }
-        var updated = recipes
-        updated.removeAll { $0.id == id }
-        do {
-            try service.configStore.saveRecipes(updated)
-            self.recipes = updated
-            self.lastError = nil
-        } catch {
-            self.lastError = error.localizedDescription
-        }
-    }
+    // Cleanup config persistence and live reload live in ConfigWatcher.swift.
 
     func refreshNotificationStatus() async {
         guard Bundle.main.bundleIdentifier != nil else {

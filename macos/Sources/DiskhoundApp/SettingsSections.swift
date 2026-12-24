@@ -67,6 +67,9 @@ extension SettingsView {
             Text(l.t("Home and the menu bar show the three fastest-growing folders over 24 hours.",
                      "主页和菜单栏显示过去 24 小时增长最多的三个目录。")).foregroundStyle(t.dim)
         }
+        .task {
+            await appState.refreshPermissionsIfNeeded()
+        }
     }
 
     private func directoryRow(_ folder: WatchedDirectory) -> some View {
@@ -99,7 +102,9 @@ extension SettingsView {
                 .foregroundStyle(t.dim).lineLimit(1).truncationMode(.middle).help(folder.path)
             Spacer(minLength: 0)
             if !access.includes(folder.path) || appState.needsPermission(folder) {
-                Button(access.skipped(folder.path) || status == .denied ? l.t("Retry access", "重新授权") : l.t("Allow access", "授权")) {
+                Button(access.skipped(folder.path)
+                       ? l.t("Allow access", "授权")
+                       : (status == .denied ? l.t("Retry access", "重新授权") : l.t("Allow access", "授权"))) {
                     appState.access.prompt = folder
                 }.buttonStyle(VercelButtonStyle())
             } else if let status, status != .available {
@@ -136,7 +141,7 @@ extension SettingsView {
             card {
                 row(l.t("Monitoring", "监控配置")) { file("config.toml") }
                 HairlineDivider()
-                row(l.t("Custom cleanups", "自定义清理方案")) { file("recipes.toml") }
+                row(l.t("Cleanup config", "清理配置")) { file("cleanup.toml") }
                 HairlineDivider()
                 row(l.t("Location", "配置位置")) {
                     Button("~/.config/diskhound/") { NSWorkspace.shared.open(appState.configDirectoryURL) }

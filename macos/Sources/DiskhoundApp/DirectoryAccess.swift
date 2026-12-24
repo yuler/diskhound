@@ -28,22 +28,52 @@ struct DirectoryAccess {
 }
 
 extension AppState {
-    func requestAccess(to folder: WatchedDirectory) async {
-        let path = DiskhoundPaths.expandTilde(folder.path)
+    nonisolated static func canReadDirectory(at rawPath: String) -> Bool {
+        let path = DiskhoundPaths.expandTilde(rawPath)
+        guard let directory = opendir(path) else { return false }
+        closedir(directory)
+        return true
+    }
+
+    func requestAccess(to folder: WatchedDirectory) async -> Bool {
         let granted = await Task.detached(priority: .userInitiated) {
-            guard let directory = opendir(path) else { return false }
-            closedir(directory)
-            return true
+            Self.canReadDirectory(at: folder.path)
         }.value
-        if granted && access.includes(folder.path) && running == nil && Bundle.main.bundleURL.pathExtension == "app" {
-            relaunchApp()
-        } else {
+        if granted {
+            clearDeniedStatus(for: folder.id)
             await scanNow(forceDirectories: true, userInitiated: true)
         }
+        return granted
+    }
+
+    func refreshPermissionsIfNeeded() async {
+        let candidates = config.watchedDirectories.filter { needsPermission($0) }
+        guard !candidates.isEmpty else { return }
+        let recoveredIDs = await Task.detached(priority: .utility) {
+            candidates.compactMap { folder in
+                Self.canReadDirectory(at: folder.path) ? folder.id : nil
+            }
+        }.value
+        guard !recoveredIDs.isEmpty else { return }
+        for id in recoveredIDs {
+            clearDeniedStatus(for: id)
+        }
+        await scanNow(forceDirectories: true, userInitiated: false)
+    }
+
+    func clearDeniedStatus(for folderID: String) {
+        directoryDeltas.removeAll { $0.id == folderID && $0.status == .denied }
+    }
+
+    func skipFolder(_ folder: WatchedDirectory) {
+        access.skip(folder.path)
+        clearDeniedStatus(for: folder.id)
+        access.prompt = nil
     }
 
     func needsPermission(_ folder: WatchedDirectory) -> Bool {
-        directoryDeltas.contains { $0.id == folder.id && $0.status == .denied }
+        guard !access.skipped(folder.path) else { return false }
+        return directoryDeltas.contains { $0.id == folder.id && $0.status == .denied }
     }
 }
 
@@ -63,11 +93,13 @@ struct DirectoryAccessPanel: View {
     let appState: AppState
     let folder: WatchedDirectory
     @Environment(\.colorScheme) private var scheme
+    @State private var checking = false
+    @State private var stillDenied = false
 
     var body: some View {
         let l = appState.l10n
         let t = ThemeTokens.vercel(for: scheme)
-        let denied = appState.needsPermission(folder)
+        let denied = appState.needsPermission(folder) || stillDenied
         let trash = DiskhoundPaths.expandTilde(folder.path) == DiskhoundPaths.expandTilde("~/.Trash")
         let name = l.directory(folder.label)
         let title = denied ? l.t("Permission needed for “\(name)”", "需要“\(name)”的访问权限")
@@ -148,42 +180,74 @@ struct DirectoryAccessPanel: View {
                         Text(trash
                              ? l.t("Enable Diskhound in Full Disk Access and choose Quit & Reopen. If access still fails after reinstalling, remove the old entry with − and drag this app back in.",
                                    "在「完全磁盘访问」中启用 Diskhound，选择「退出并重新打开」。若重装后仍无权限，请用「−」移除旧条目，再将左侧 App 拖入列表并启用。")
-                             : l.t("1. Open Files & Folders  2. Drag Diskhound.app or enable it, then restart Diskhound.",
-                                   "1. 打开「文件与文件夹」  2. 拖入或勾选 Diskhound 后重启 Diskhound。"))
+                             : l.t("1. Open Files & Folders  2. Drag Diskhound.app or enable it, then check access again or restart Diskhound.",
+                                   "1. 打开「文件与文件夹」  2. 拖入或勾选 Diskhound 后，点击「重新检测」或重启 Diskhound。"))
                             .font(.system(size: 11))
                             .foregroundStyle(t.dim)
+
+                        if stillDenied {
+                            Text(l.t(
+                                "Access is still denied. Confirm Diskhound is enabled in System Settings, then restart Diskhound.",
+                                "仍无访问权限。请确认已在系统设置中勾选 Diskhound，然后重启 Diskhound。"
+                            ))
+                            .font(.system(size: 11))
+                            .foregroundStyle(t.warn)
+                        }
                     }
                 }
             } else {
-                Text(l.t("Choose Allow if prompted. Diskhound restarts after access is granted.", "若 macOS 弹出访问请求，请选择「允许」。授权成功后 Diskhound 会自动重启。"))
+                Text(l.t("Choose Allow if macOS prompts for folder access.", "若 macOS 弹出访问请求，请选择「允许」。"))
                     .foregroundStyle(t.dim)
             }
 
             HStack {
                 Button(l.t("Skip", "跳过")) {
-                    appState.access.skip(folder.path)
-                    appState.access.prompt = nil
+                    appState.skipFolder(folder)
                 }
                 .buttonStyle(VercelButtonStyle())
                 Spacer()
-                Button(denied ? l.t("Restart Diskhound", "重启 Diskhound") : l.t("Continue", "继续")) {
-                    appState.access.allow(folder.path)
-                    appState.access.prompt = nil
-                    if denied {
-                        appState.relaunchApp()
-                    } else {
-                        Task { await appState.requestAccess(to: folder) }
+                if denied {
+                    Button(checking ? l.t("Checking…", "检测中…") : l.t("Check again", "重新检测")) {
+                        Task { await verifyAccess() }
                     }
+                    .disabled(checking || appState.running != nil)
+                    .buttonStyle(VercelButtonStyle())
+
+                    Button(l.t("Restart Diskhound", "重启 Diskhound")) {
+                        appState.access.allow(folder.path)
+                        appState.access.prompt = nil
+                        appState.relaunchApp()
+                    }
+                    .disabled(appState.running != nil || appState.isRelaunching)
+                    .buttonStyle(VercelButtonStyle(variant: .primary))
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Button(checking ? l.t("Checking…", "检测中…") : l.t("Continue", "继续")) {
+                        Task { await verifyAccess() }
+                    }
+                    .disabled(checking || appState.running != nil || appState.isRelaunching)
+                    .buttonStyle(VercelButtonStyle(variant: .primary))
+                    .keyboardShortcut(.defaultAction)
                 }
-                .disabled(appState.running != nil || appState.isRelaunching)
-                .buttonStyle(VercelButtonStyle(variant: .primary))
-                .keyboardShortcut(.defaultAction)
             }
         }
         .font(.system(size: 12))
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 430)
         .background(t.win)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func verifyAccess() async {
+        checking = true
+        stillDenied = false
+        appState.access.allow(folder.path)
+        let granted = await appState.requestAccess(to: folder)
+        checking = false
+        if granted {
+            appState.access.prompt = nil
+        } else {
+            stillDenied = true
+        }
     }
 }

@@ -23,7 +23,7 @@ diskhound/
   - **Webhook**: Optional HTTP POST JSON endpoint.
 - **Plain-Text Config & Recipes + Local SQLite History**:
   - `~/.config/diskhound/config.toml`
-  - `~/.config/diskhound/recipes.toml`
+  - `~/.config/diskhound/cleanup.toml`
   - `~/Library/Application Support/diskhound/history.db` (auto-pruned at 90 days)
 
 ## Watched folders

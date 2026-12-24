@@ -1,6 +1,6 @@
 import Foundation
 
-/// Minimal, dependency-free TOML parser & encoder for diskhound's config.toml and recipes.toml.
+/// Minimal, dependency-free TOML parser & encoder for diskhound's config.toml and cleanup.toml.
 /// Supports:
 /// - Top-level key = value
 /// - [section] tables
