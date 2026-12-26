@@ -35,7 +35,7 @@ notarize() {
 out="$PWD/dist"
 mkdir -p "$out" "$work/image"
 app="$work/image/Diskhound.app"
-bash macos/scripts/bundle.sh "$1" "$app" release
+bash scripts/macos-bundle.sh "$1" "$app" release
 framework="$app/Contents/Frameworks/Sparkle.framework"
 for file in "$app/Contents/MacOS/"* "$framework/Sparkle"; do lipo -verify_arch arm64 x86_64 "$file"; done
 # Keep Sparkle's sandbox entitlements on its XPC services.
