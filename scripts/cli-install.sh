@@ -120,17 +120,21 @@ cmd_prod() {
 
   ui_spin "Downloading ${archive} (${release_tag})..." download_asset "$release_tag" "$archive" "$tmp_dir"
 
-  if download_asset "$release_tag" "SHA256SUMS" "$tmp_dir" 2>/dev/null; then
-    local expected actual
-    expected="$(awk -v name="$archive" '$2 == name || $2 == "./" name { print $1; exit }' "$tmp_dir/SHA256SUMS")"
-    if [[ -n "$expected" ]]; then
-      ui_step "Verifying SHA-256 checksum..."
-      actual="$(shasum -a 256 "$tmp_dir/$archive" | awk '{print $1}')"
-      if [[ "$actual" != "$expected" ]]; then
-        ui_err "Checksum mismatch for ${archive} (expected ${expected}, got ${actual})"
-        exit 1
-      fi
-    fi
+  if ! download_asset "$release_tag" "SHA256SUMS" "$tmp_dir"; then
+    ui_err "Could not download SHA256SUMS for ${release_tag}; refusing to install an unverified CLI."
+    exit 1
+  fi
+  local expected actual
+  expected="$(awk -v name="$archive" '$2 == name || $2 == "./" name { print $1; exit }' "$tmp_dir/SHA256SUMS")"
+  if [[ -z "$expected" ]]; then
+    ui_err "SHA256SUMS for ${release_tag} has no entry for ${archive}; refusing to install an unverified CLI."
+    exit 1
+  fi
+  ui_step "Verifying SHA-256 checksum..."
+  actual="$(shasum -a 256 "$tmp_dir/$archive" | awk '{print $1}')"
+  if [[ "$actual" != "$expected" ]]; then
+    ui_err "Checksum mismatch for ${archive} (expected ${expected}, got ${actual})"
+    exit 1
   fi
 
   mkdir -p "$PROD_DIR"

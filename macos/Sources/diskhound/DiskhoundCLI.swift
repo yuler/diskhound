@@ -20,7 +20,11 @@ struct DiskhoundCLI {
                 return
             }
             if command == "-v" || command == "--version" || command == "version" {
-                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+                // A standalone CLI has no Info.plist, so fall back to the version baked in at build time.
+                let bundled = Bundle.main.bundleIdentifier == nil
+                    ? nil
+                    : Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                let version = bundled ?? diskhoundBuildVersion
                 print("diskhound \(version)")
                 return
             }

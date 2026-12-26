@@ -79,16 +79,20 @@ download_asset() {
 
 ui_spin "Downloading ${ARCHIVE_NAME} (${RELEASE_TAG})..." download_asset "$ARCHIVE_NAME" "$TMP_DIR"
 
-if download_asset "SHA256SUMS" "$TMP_DIR" 2>/dev/null; then
-  expected="$(awk -v name="$ARCHIVE_NAME" '$2 == name || $2 == "./" name { print $1; exit }' "$TMP_DIR/SHA256SUMS")"
-  if [[ -n "$expected" ]]; then
-    ui_step "Verifying SHA-256 checksum..."
-    actual="$(shasum -a 256 "$TMP_DIR/$ARCHIVE_NAME" | awk '{print $1}')"
-    if [[ "$actual" != "$expected" ]]; then
-      ui_err "Checksum mismatch for ${ARCHIVE_NAME} (expected ${expected}, got ${actual})"
-      exit 1
-    fi
-  fi
+if ! download_asset "SHA256SUMS" "$TMP_DIR"; then
+  ui_err "Could not download SHA256SUMS for ${RELEASE_TAG}; refusing to install an unverified app."
+  exit 1
+fi
+expected="$(awk -v name="$ARCHIVE_NAME" '$2 == name || $2 == "./" name { print $1; exit }' "$TMP_DIR/SHA256SUMS")"
+if [[ -z "$expected" ]]; then
+  ui_err "SHA256SUMS for ${RELEASE_TAG} has no entry for ${ARCHIVE_NAME}; refusing to install an unverified app."
+  exit 1
+fi
+ui_step "Verifying SHA-256 checksum..."
+actual="$(shasum -a 256 "$TMP_DIR/$ARCHIVE_NAME" | awk '{print $1}')"
+if [[ "$actual" != "$expected" ]]; then
+  ui_err "Checksum mismatch for ${ARCHIVE_NAME} (expected ${expected}, got ${actual})"
+  exit 1
 fi
 
 mkdir -p "$INSTALL_APP_DIR"
