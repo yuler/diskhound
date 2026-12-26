@@ -19,6 +19,11 @@ struct DiskhoundCLI {
                 printUsage()
                 return
             }
+            if command == "-v" || command == "--version" || command == "version" {
+                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+                print("diskhound \(version)")
+                return
+            }
 
             let service = try WatchdogService()
 

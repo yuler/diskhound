@@ -14,16 +14,26 @@ public struct DiskhoundPaths: Sendable {
         self.dataDirectory = dataDirectory
     }
 
-    public static var `default`: DiskhoundPaths {
-        let home = realHomeDirectory()
+    public static var isDevBundle: Bool {
+        if ProcessInfo.processInfo.environment["DISKHOUND_DEV"] == "1" {
+            return true
+        }
+        return Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
+    }
+
+    public static func resolved(isDev: Bool, home: URL = realHomeDirectory()) -> DiskhoundPaths {
         let configDir = home
             .appendingPathComponent(".config", isDirectory: true)
             .appendingPathComponent("diskhound", isDirectory: true)
         let dataDir = home
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Application Support", isDirectory: true)
-            .appendingPathComponent("diskhound", isDirectory: true)
+            .appendingPathComponent(isDev ? "diskhound-dev" : "diskhound", isDirectory: true)
         return DiskhoundPaths(configDirectory: configDir, dataDirectory: dataDir)
+    }
+
+    public static var `default`: DiskhoundPaths {
+        resolved(isDev: isDevBundle)
     }
 
     public func ensureDirectoriesExist() throws {
