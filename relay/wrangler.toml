@@ -1,0 +1,25 @@
+name = "diskhound-relay"
+main = "src/worker.ts"
+compatibility_date = "2025-02-14"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "diskhound-relay"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[durable_objects]
+bindings = [
+  { name = "VAULT_HUB", class_name = "VaultHubDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VaultHubDO"]
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+APNS_BUNDLE_ID = "dev.yuler.diskhound"
+# Secrets configured via `wrangler secret put`:
+# APNS_KEY_ID, APNS_TEAM_ID, APNS_KEY_P8

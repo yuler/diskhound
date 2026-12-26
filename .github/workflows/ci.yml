@@ -64,6 +64,49 @@ jobs:
       - name: Build
         run: bun run build
 
+  shared:
+    name: Shared (DiskhoundSync Swift build & test)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: shared
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Run Swift tests
+        run: swift test
+
+      - name: Build Swift package
+        run: swift build
+
+  relay:
+    name: Relay (typecheck & test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.3
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Run tests
+        run: bun test
+
   scripts:
     name: Shell scripts syntax check
     runs-on: ubuntu-latest
