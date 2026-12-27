@@ -118,3 +118,53 @@ jobs:
         run: |
           for script in scripts/*.sh scripts/release/*.sh macos/scripts/*.sh; do bash -n "$script"; done
           python3 -B -m unittest discover -s scripts/release
+
+  ios:
+    name: iOS (XcodeGen build & test)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build and run iOS unit tests
+        run: |
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          for runtime, devices in sorted(data.get("devices", {}).items(), reverse=True):
+              if "iOS" not in runtime:
+                  continue
+              for dev in devices:
+                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
+                      print(dev["udid"])
+                      sys.exit(0)
+          ')
+          if [ -n "$SIM_ID" ]; then
+            echo "Testing on iOS Simulator UDID: $SIM_ID"
+            xcodebuild test \
+              -project DiskhoundIOS.xcodeproj \
+              -scheme DiskhoundIOS \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO
+          else
+            echo "No iPhone simulator UDID found; falling back to generic iOS Simulator build"
+            xcodebuild build \
+              -project DiskhoundIOS.xcodeproj \
+              -scheme DiskhoundIOS \
+              -destination "generic/platform=iOS Simulator" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO
+          fi
