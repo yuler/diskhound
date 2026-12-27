@@ -22,7 +22,12 @@ public extension VaultAppModel {
     }
 
     func handleNotificationQuickAction(recipeId: String, hostId: String?) async {
-        let targetHost = hosts.first(where: { $0.deviceId == hostId }) ?? hosts.first(where: { $0.online })
+        let targetHost: HostDeviceViewModel?
+        if let hostId, !hostId.isEmpty {
+            targetHost = hosts.first(where: { $0.deviceId == hostId })
+        } else {
+            targetHost = hosts.first(where: { $0.online })
+        }
         guard let host = targetHost else { return }
 
         if let recipe = host.bundle?.cleanups.first(where: { $0.id == recipeId }) {

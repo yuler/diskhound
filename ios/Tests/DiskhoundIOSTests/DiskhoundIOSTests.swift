@@ -1,5 +1,6 @@
 import DiskhoundSync
 import Foundation
+import os
 import UserNotifications
 import XCTest
 @testable import DiskhoundIOS
@@ -364,5 +365,110 @@ final class DiskhoundIOSTests: XCTestCase {
         XCTAssertTrue(BiometricAuthPolicy.requiresBiometricAuth(for: safeCustom))
         XCTAssertTrue(BiometricAuthPolicy.requiresBiometricAuth(for: moderateBuiltIn))
         XCTAssertTrue(BiometricAuthPolicy.requiresBiometricAuth(for: cautionBuiltIn))
+    }
+
+    func testNotificationPayloadDecryptorScopesKnownRecipesByDevice() throws {
+        let vaultKey = VaultKey.generate()
+        let keys = vaultKey.deriveKeys()
+        let payload = PushAlertPayload(
+            deviceId: "host-b",
+            hostName: "Host B",
+            title: "Warning: 15 GB Free",
+            body: "Low disk space.",
+            level: .warning,
+            eventType: "alert",
+            timestamp: Date(timeIntervalSince1970: 1_750_000_200),
+            quickActions: [
+                PushQuickActionHint(recipeId: "homebrew-cache", name: "Brew Cleanup"),
+            ]
+        )
+        let envelope = try VaultCrypto.encryptJSON(
+            payload,
+            keys: keys,
+            deviceId: "host-b",
+            payloadType: .push
+        )
+
+        let recipesByDevice: [String: [RemoteCleanupMetadata]] = [
+            "host-a": [
+                RemoteCleanupMetadata(
+                    id: "homebrew-cache",
+                    name: "Brew Cleanup",
+                    description: "Allowed on Host A",
+                    risk: .safe,
+                    estimatedReclaimableBytes: nil,
+                    allowRemote: true,
+                    isCustom: false,
+                    pinnedQuickAction: true
+                ),
+            ],
+            "host-b": [
+                RemoteCleanupMetadata(
+                    id: "homebrew-cache",
+                    name: "Brew Cleanup",
+                    description: "Disallowed on Host B",
+                    risk: .safe,
+                    estimatedReclaimableBytes: nil,
+                    allowRemote: false,
+                    isCustom: false,
+                    pinnedQuickAction: false
+                ),
+            ],
+        ]
+
+        let result = try NotificationPayloadDecryptor.decrypt(
+            envelope: envelope,
+            keys: keys,
+            knownRecipesByDevice: recipesByDevice
+        )
+        XCTAssertTrue(result.quickActions.isEmpty)
+    }
+
+    @MainActor
+    func testHandleNotificationQuickActionDoesNotFallbackToDifferentHost() async {
+        final class CountingTransport: IOSRelayTransport, Sendable {
+            let count = OSAllocatedUnfairLock(initialState: 0)
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                count.withLock { $0 += 1 }
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+                return (Data(), response)
+            }
+        }
+
+        let transport = CountingTransport()
+        let creds = IOSVaultCredentials(
+            vaultKeyBase64URL: VaultKey.generate().base64URLString,
+            deviceId: "ios-client-1",
+            relayToken: "tok_test",
+            signingKeyBase64URL: DeviceSigningKey.generate().base64URLString,
+            relayURL: DiskhoundSharedConstants.officialRelayURL
+        )
+        let model = VaultAppModel(
+            store: InMemoryIOSVaultStore(initial: creds),
+            client: IOSRelayClient(transport: transport)
+        )
+        model.credentials = creds
+        model.hosts = [
+            HostDeviceViewModel(
+                from: CachedHostState(
+                    deviceId: "other-online-host",
+                    online: true,
+                    lastSeen: Date(),
+                    alwaysOn: true,
+                    snapshot: nil,
+                    bundle: nil,
+                    telemetryUpdatedAt: nil
+                )
+            )
+        ]
+
+        await model.handleNotificationQuickAction(recipeId: "homebrew-cache", hostId: "missing-host")
+        XCTAssertEqual(transport.count.withLock { $0 }, 0)
+        XCTAssertTrue(model.activeCommands.isEmpty)
     }
 }

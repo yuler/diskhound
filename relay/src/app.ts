@@ -4,7 +4,7 @@ import { NoopPushDispatcher } from "./apns";
 import { generateToken, hashToken } from "./crypto";
 // Stateless Push Gateway & rate limiting live in ./push-gateway.ts
 import { registerPushGatewayRoute } from "./push-gateway";
-import type { RateLimiterOptions } from "./push-gateway";
+import type { RateLimiterOptions, SlidingWindowRateLimiter } from "./push-gateway";
 import {
   CreateEventRequestSchema,
   CreateJoinTokenRequestSchema,
@@ -29,6 +29,7 @@ export interface CreateAppOptions {
   hub: RealtimeHub;
   pushDispatcher?: PushDispatcher;
   pushGatewayRateLimit?: RateLimiterOptions;
+  pushGatewayRateLimiter?: SlidingWindowRateLimiter;
   now?: () => Date;
 }
 
@@ -488,6 +489,8 @@ export function createApp(options: CreateAppOptions): Hono {
 
     if (!delivered) {
       await store.updateCommandStatus({
+        vaultId: actor.vaultId,
+        targetDeviceId: hostId,
         commandId: parsed.data.commandId,
         status: "failed",
         now: nowFn().toISOString(),
@@ -534,6 +537,8 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     await store.updateCommandStatus({
+      vaultId: actor.vaultId,
+      targetDeviceId: hostId,
       commandId,
       status: "canceling",
       now: nowFn().toISOString(),
@@ -546,6 +551,7 @@ export function createApp(options: CreateAppOptions): Hono {
   registerPushGatewayRoute(app, {
     pushDispatcher,
     rateLimit: options.pushGatewayRateLimit,
+    rateLimiter: options.pushGatewayRateLimiter,
     now: nowFn,
   });
 

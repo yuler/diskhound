@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
-MACOS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MACOS_DIR="${ROOT_DIR}/macos"
 BUILD_DIR="${1:?build products required}"
 APP_BUNDLE="${2:?destination required}"
+MODE="${3:-}"
+
 APP_BIN="$BUILD_DIR/DiskhoundApp"
 CLI_BIN="$BUILD_DIR/diskhound"
+
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 cp -f "${APP_BIN}" "${APP_BUNDLE}/Contents/MacOS/DiskhoundApp"
 cp -f "${CLI_BIN}" "${APP_BUNDLE}/Contents/MacOS/diskhound"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/DiskhoundApp" "${APP_BUNDLE}/Contents/MacOS/diskhound"
+
 if [[ -d "${MACOS_DIR}/Resources" ]]; then
   cp -f "${MACOS_DIR}/Resources/"* "${APP_BUNDLE}/Contents/Resources/" 2>/dev/null || true
 fi
@@ -54,12 +60,18 @@ PLIST
 
 mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 ditto "$BUILD_DIR/Sparkle.framework" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+
 plist="$APP_BUNDLE/Contents/Info.plist"
-if [[ "${3:-}" == dev ]]; then
+if [[ "$MODE" == "dev" ]]; then
   plutil -replace CFBundleIdentifier -string dev.yuler.diskhound.dev "$plist"
-  plutil -replace CFBundleName -string "Diskhound (Dev)" "$plist"
+  plutil -replace CFBundleName -string "Diskhound Dev" "$plist"
+  plutil -insert CFBundleDisplayName -string "Diskhound Dev" "$plist"
   plutil -replace CFBundleShortVersionString -string "0.1.0-dev" "$plist"
-elif [[ "${3:-}" == release ]]; then
+  if [[ -f "${MACOS_DIR}/Resources/AppIcon-Dev.icns" ]]; then
+    cp -f "${MACOS_DIR}/Resources/AppIcon-Dev.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+  fi
+  rm -f "${APP_BUNDLE}/Contents/Resources/AppIcon-Dev.icns"
+elif [[ "$MODE" == "release" ]]; then
   plutil -replace CFBundleShortVersionString -string "${VERSION:?}" "$plist"
   plutil -replace CFBundleVersion -string "${BUILD_NUMBER:?}" "$plist"
   plutil -insert SUPublicEDKey -string "${SPARKLE_PUBLIC_KEY:?}" "$plist"
@@ -67,6 +79,10 @@ elif [[ "${3:-}" == release ]]; then
   plutil -insert SUEnableAutomaticChecks -bool YES "$plist"
   plutil -insert SUAutomaticallyUpdate -bool NO "$plist"
   plutil -insert SURequireSignedFeed -bool YES "$plist"
+  rm -f "${APP_BUNDLE}/Contents/Resources/AppIcon-Dev.icns"
+else
+  rm -f "${APP_BUNDLE}/Contents/Resources/AppIcon-Dev.icns"
 fi
-plutil -lint "$plist"
+
+plutil -lint "$plist" >/dev/null
 touch "$APP_BUNDLE"

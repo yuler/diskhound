@@ -94,6 +94,7 @@ public final class VaultAppModel {
     let client: IOSRelayClient
     let biometricAuth: any BiometricAuthenticating
     private var wsTask: Task<Void, Never>?
+    private var wsLoopId: UUID?
     var latestAPNsToken: String?
 
     public init(
@@ -140,6 +141,7 @@ public final class VaultAppModel {
         }
 
         if credentials != nil {
+            await pushPendingAPNsTokenIfNeeded()
             await refreshAll(triggerHostScan: false)
             startLiveUpdates()
         }
@@ -187,6 +189,8 @@ public final class VaultAppModel {
 
     public func startLiveUpdates() {
         guard wsTask == nil, credentials != nil else { return }
+        let loopId = UUID()
+        wsLoopId = loopId
         wsTask = Task { [weak self] in
             var backoffSeconds: Double = 1.0
             while !Task.isCancelled {
@@ -205,11 +209,19 @@ public final class VaultAppModel {
                 try? await Task.sleep(for: .seconds(backoffSeconds))
                 backoffSeconds = min(30.0, backoffSeconds * 2.0)
             }
+            self?.clearWebSocketLoopIfCurrent(id: loopId)
         }
     }
 
     public func stopLiveUpdates() {
+        wsLoopId = nil
         wsTask?.cancel()
+        wsTask = nil
+    }
+
+    private func clearWebSocketLoopIfCurrent(id: UUID) {
+        guard wsLoopId == id else { return }
+        wsLoopId = nil
         wsTask = nil
     }
 

@@ -108,18 +108,25 @@ public enum NotificationPayloadDecryptor {
     public static func decrypt(
         userInfo: [AnyHashable: Any],
         credentials: IOSVaultCredentials,
-        knownRecipes: [RemoteCleanupMetadata]? = nil
+        knownRecipes: [RemoteCleanupMetadata]? = nil,
+        knownRecipesByDevice: [String: [RemoteCleanupMetadata]]? = nil
     ) throws -> DecryptedNotificationResult {
         let keys = try credentials.derivedKeys()
         let envelope = try extractEnvelope(from: userInfo)
-        return try decrypt(envelope: envelope, keys: keys, knownRecipes: knownRecipes)
+        return try decrypt(
+            envelope: envelope,
+            keys: keys,
+            knownRecipes: knownRecipes,
+            knownRecipesByDevice: knownRecipesByDevice
+        )
     }
 
     public static func decrypt(
         envelope: EncryptedEnvelope,
         keys: DerivedVaultKeys,
         deviceId: String? = nil,
-        knownRecipes: [RemoteCleanupMetadata]? = nil
+        knownRecipes: [RemoteCleanupMetadata]? = nil,
+        knownRecipesByDevice: [String: [RemoteCleanupMetadata]]? = nil
     ) throws -> DecryptedNotificationResult {
         let resolvedDeviceId = try deviceId ?? parseDeviceId(fromAAD: envelope.aad, expectedVaultId: keys.vaultId)
         let payload: PushAlertPayload
@@ -135,7 +142,8 @@ public enum NotificationPayloadDecryptor {
             throw NotificationDecryptError.decryptionFailed
         }
 
-        let quickActions = QuickActionFilter.filterPushHints(payload.quickActions, knownRecipes: knownRecipes)
+        let scopedRecipes = knownRecipesByDevice?[resolvedDeviceId] ?? knownRecipes
+        let quickActions = QuickActionFilter.filterPushHints(payload.quickActions, knownRecipes: scopedRecipes)
         let interruptionLevel: UNNotificationInterruptionLevel
         switch payload.level {
         case .critical:

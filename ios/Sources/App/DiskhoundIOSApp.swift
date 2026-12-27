@@ -8,6 +8,17 @@ import UserNotifications
 @MainActor
 final class DiskhoundAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     weak var appModel: VaultAppModel?
+    private var pendingAPNsToken: String?
+
+    func attach(appModel: VaultAppModel) {
+        self.appModel = appModel
+        if let token = pendingAPNsToken {
+            pendingAPNsToken = nil
+            Task {
+                await appModel.registerAPNsToken(token)
+            }
+        }
+    }
 
     func application(
         _ application: UIApplication,
@@ -29,8 +40,12 @@ final class DiskhoundAppDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
         let hexToken = deviceToken.map { String(format: "%02x", $0) }.joined()
-        Task {
-            await appModel?.registerAPNsToken(hexToken)
+        if let appModel {
+            Task {
+                await appModel.registerAPNsToken(hexToken)
+            }
+        } else {
+            pendingAPNsToken = hexToken
         }
     }
 
@@ -85,7 +100,7 @@ struct DiskhoundIOSApp: App {
                     .tag(1)
             }
             .task {
-                appDelegate.appModel = model
+                appDelegate.attach(appModel: model)
                 await model.loadInitialState()
             }
             .onOpenURL { url in

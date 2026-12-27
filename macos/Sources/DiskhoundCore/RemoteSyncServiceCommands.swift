@@ -6,6 +6,8 @@ public extension RemoteSyncService {
 
     func startWebSocket() {
         guard wsLoopTask == nil else { return }
+        let loopId = UUID()
+        wsLoopId = loopId
         wsLoopTask = Task { [weak self] in
             var backoffSeconds: Double = 1.0
             while !Task.isCancelled {
@@ -18,10 +20,12 @@ public extension RemoteSyncService {
                 try? await Task.sleep(for: .seconds(backoffSeconds))
                 backoffSeconds = min(60.0, backoffSeconds * 2.0)
             }
+            await self?.clearWebSocketLoopIfCurrent(id: loopId)
         }
     }
 
     func stopWebSocket() {
+        wsLoopId = nil
         wsLoopTask?.cancel()
         wsLoopTask = nil
         currentSocket?.cancel(with: .normalClosure, reason: nil)
@@ -81,6 +85,10 @@ public extension RemoteSyncService {
             return
         }
 
+        guard command.commandId == commandId else {
+            return
+        }
+
         await sendFrame(.commandAck(commandId: command.commandId, deviceId: creds.deviceId, timestamp: Date()))
 
         switch command.action {
@@ -109,6 +117,12 @@ public extension RemoteSyncService {
 }
 
 private extension RemoteSyncService {
+    func clearWebSocketLoopIfCurrent(id: UUID) {
+        guard wsLoopId == id else { return }
+        wsLoopId = nil
+        wsLoopTask = nil
+    }
+
     func canConnectWebSocket() -> Bool {
         let config = configStore.loadConfig()
         guard config.remote.enabled, (try? credentialStore.load()) != nil else {

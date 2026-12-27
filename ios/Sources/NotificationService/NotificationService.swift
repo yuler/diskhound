@@ -24,13 +24,18 @@ final class NotificationService: UNNotificationServiceExtension {
             return
         }
 
-        let cachedRecipes = cache.load()?.hosts.flatMap { $0.bundle?.cleanups ?? [] }
+        let cachedRecipesByDevice: [String: [RemoteCleanupMetadata]] = Dictionary(
+            (cache.load()?.hosts ?? []).compactMap { host in
+                host.bundle.map { (host.deviceId, $0.cleanups) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
 
         do {
             let decrypted = try NotificationPayloadDecryptor.decrypt(
                 userInfo: request.content.userInfo,
                 credentials: credentials,
-                knownRecipes: cachedRecipes
+                knownRecipesByDevice: cachedRecipesByDevice
             )
 
             mutableContent.title = decrypted.payload.title
