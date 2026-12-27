@@ -3,8 +3,8 @@
 # Swift itself is not managed by mise: macOS tasks use Xcode/CLT system Swift so macOS SDK & SwiftUI work reliably.
 
 [tools]
-bun = "1.3"
-gum = "0.17"
+bun = "1.4.5"
+gum = "2.0.2"
 
 # ─── Workspace ───────────────────────────────────────────────────────────────
 
