@@ -252,4 +252,123 @@ describe("realtime WebSocket presence, command dispatch, cancel, and offline 409
 
     iosWS.close();
   });
+
+  test("isolates events and command status updates across vaults", async () => {
+    const relay = startBunServer({ port: 0, offlineSweepIntervalMs: 0 });
+    try {
+
+    const vaultA = "3333333333333333333333333333333333333333333333333333333333333333";
+    const vaultB = "4444444444444444444444444444444444444444444444444444444444444444";
+
+    const createARes = await fetch(`${relay.url}/v1/vaults`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        vaultId: vaultA,
+        deviceId: "host-a",
+        role: "host",
+        signPub: "host_a_pub_key_1234567890",
+      }),
+    });
+    const hostAToken = ((await createARes.json()) as { relayToken: string }).relayToken;
+
+    const joinARes = await fetch(`${relay.url}/v1/vaults/${vaultA}/join-tokens`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${hostAToken}` },
+    });
+    const { joinToken } = (await joinARes.json()) as { joinToken: string };
+
+    const clientARes = await fetch(`${relay.url}/v1/vaults/${vaultA}/devices`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        joinToken,
+        deviceId: "ios-a",
+        role: "client",
+        signPub: "ios_a_pub_key_1234567890",
+      }),
+    });
+    const clientAToken = ((await clientARes.json()) as { relayToken: string }).relayToken;
+
+    const createBRes = await fetch(`${relay.url}/v1/vaults`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        vaultId: vaultB,
+        deviceId: "host-b",
+        role: "host",
+        signPub: "host_b_pub_key_1234567890",
+      }),
+    });
+    const hostBToken = ((await createBRes.json()) as { relayToken: string }).relayToken;
+
+    // Vault A posts event "evt-shared", Vault B tries to overwrite same eventId
+    expect(
+      (
+        await fetch(`${relay.url}/v1/hosts/host-a/events`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${hostAToken}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ eventId: "evt-shared", eventBlob: "vault-a-blob" }),
+        })
+      ).status
+    ).toBe(201);
+
+    expect(
+      (
+        await fetch(`${relay.url}/v1/hosts/host-b/events`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${hostBToken}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ eventId: "evt-shared", eventBlob: "vault-b-blob" }),
+        })
+      ).status
+    ).toBe(201);
+
+    const eventsARes = await fetch(`${relay.url}/v1/vaults/${vaultA}/events`, {
+      headers: { authorization: `Bearer ${clientAToken}` },
+    });
+    const eventsA = (await eventsARes.json()) as { events: { eventId: string; eventBlob: string }[] };
+    expect(eventsA.events.length).toBe(1);
+    expect(eventsA.events[0].eventBlob).toBe("vault-a-blob");
+
+    // Vault A dispatches command "cmd-shared", Vault B host tries to forge command.result
+    const hostAWS = await TestWSClient.connect(`${relay.wsUrl}?token=${encodeURIComponent(hostAToken)}`);
+    const hostBWS = await TestWSClient.connect(`${relay.wsUrl}?token=${encodeURIComponent(hostBToken)}`);
+    await new Promise((r) => setTimeout(r, 40));
+
+    const dispatchRes = await fetch(`${relay.url}/v1/hosts/host-a/commands`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${clientAToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ commandId: "cmd-shared", envelope: SAMPLE_ENVELOPE }),
+    });
+    expect(dispatchRes.status).toBe(202);
+    await hostAWS.nextFrame();
+
+    hostBWS.send({
+      type: "command.result",
+      commandId: "cmd-shared",
+      deviceId: "host-b",
+      status: "failed",
+      envelope: SAMPLE_ENVELOPE,
+    });
+    await new Promise((r) => setTimeout(r, 60));
+
+    const cmd = await relay.store.getCommand(vaultA, "host-a", "cmd-shared");
+    expect(cmd?.status).toBe("dispatched");
+    expect(cmd?.resultBlob).toBeNull();
+
+    hostAWS.close();
+    hostBWS.close();
+    } finally {
+      relay.stop();
+    }
+  });
 });

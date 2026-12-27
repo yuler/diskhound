@@ -369,8 +369,12 @@ export class SqliteRelayStore implements RelayStore {
     const run = this.db.transaction(() => {
       this.db
         .prepare(
-          `INSERT OR REPLACE INTO events (event_id, vault_id, device_id, event_blob, created_at)
-           VALUES (?, ?, ?, ?, ?)`
+          `INSERT INTO events (event_id, vault_id, device_id, event_blob, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(event_id) DO UPDATE SET
+             event_blob = excluded.event_blob,
+             created_at = excluded.created_at
+           WHERE events.vault_id = excluded.vault_id AND events.device_id = excluded.device_id`
         )
         .run(input.eventId, input.vaultId, input.deviceId, input.eventBlob, input.createdAt);
 
@@ -506,22 +510,34 @@ export class SqliteRelayStore implements RelayStore {
   }
 
   async updateCommandStatus(input: {
+    vaultId: string;
+    targetDeviceId: string;
     commandId: string;
     status: string;
     resultBlob?: string | null;
     now: string;
-  }): Promise<void> {
+  }): Promise<boolean> {
     if (input.resultBlob === undefined) {
-      this.db
-        .prepare("UPDATE commands SET status = ?, updated_at = ? WHERE command_id = ?")
-        .run(input.status, input.now, input.commandId);
-      return;
+      const res = this.db
+        .prepare(
+          "UPDATE commands SET status = ?, updated_at = ? WHERE command_id = ? AND vault_id = ? AND target_device_id = ?"
+        )
+        .run(input.status, input.now, input.commandId, input.vaultId, input.targetDeviceId);
+      return res.changes > 0;
     }
-    this.db
+    const res = this.db
       .prepare(
-        "UPDATE commands SET status = ?, result_blob = ?, updated_at = ? WHERE command_id = ?"
+        "UPDATE commands SET status = ?, result_blob = ?, updated_at = ? WHERE command_id = ? AND vault_id = ? AND target_device_id = ?"
       )
-      .run(input.status, input.resultBlob, input.now, input.commandId);
+      .run(
+        input.status,
+        input.resultBlob,
+        input.now,
+        input.commandId,
+        input.vaultId,
+        input.targetDeviceId
+      );
+    return res.changes > 0;
   }
 
   async findStaleAlwaysOnHosts(cutoffIso: string): Promise<DeviceRecord[]> {

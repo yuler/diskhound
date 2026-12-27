@@ -258,4 +258,15 @@ final class DiskhoundCoreTests: XCTestCase {
         for i in 7..<9 { XCTAssertEqual(DiskGaugeState.zone(forSegment: i), .warning) }
         XCTAssertEqual(DiskGaugeState.zone(forSegment: 9), .critical)
     }
+
+    func testDiskhoundPathsDevIsolation() {
+        let home = URL(fileURLWithPath: "/tmp/diskhound-home", isDirectory: true)
+        let prod = DiskhoundPaths.resolved(isDev: false, home: home)
+        let dev = DiskhoundPaths.resolved(isDev: true, home: home)
+
+        XCTAssertEqual(prod.dataDirectory.path, "/tmp/diskhound-home/Library/Application Support/diskhound")
+        XCTAssertEqual(dev.dataDirectory.path, "/tmp/diskhound-home/Library/Application Support/diskhound-dev")
+        XCTAssertEqual(prod.historyDB.path, "/tmp/diskhound-home/Library/Application Support/diskhound/history.db")
+        XCTAssertEqual(dev.historyDB.path, "/tmp/diskhound-home/Library/Application Support/diskhound-dev/history.db")
+    }
 }

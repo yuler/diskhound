@@ -1,37 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-tasks=(
-  "macos:dev"
-  "macos:build"
-  "macos:build:debug"
-  "macos:test"
-  "macos:clean"
-  "macos:install"
-  "macos:cli"
-  "website:dev"
-  "website:build"
-  "website:clean"
-  "build"
-  "test"
-  "clean"
-)
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/scripts/lib/ui.sh"
 
 if ! command -v gum >/dev/null 2>&1; then
-  echo "error: gum is required for interactive menu. Install tools with: mise install" >&2
+  ui_err "gum is not installed. Run: mise install"
   exit 1
 fi
 
-choice="$(gum choose --header "Select a diskhound task:" "${tasks[@]}")"
-
-if [[ -z "${choice}" ]]; then
-  exit 0
+if [[ ! -t 0 || ! -t 1 ]]; then
+  ui_err "Interactive menu requires a TTY. Run 'mise tasks' to list tasks."
+  exit 1
 fi
 
-if [[ "${choice}" == "macos:cli" ]]; then
+ui_header "$(basename "$ROOT_DIR") Tasks"
+
+selection="$(
+  mise tasks --no-header \
+    | awk '{ name=$1; $1=""; sub(/^[[:space:]]+/, ""); printf "%-22s %s\n", name, $0 }' \
+    | gum filter --placeholder "Type to filter mise tasks..." --height 18
+)"
+
+[[ -z "$selection" ]] && exit 0
+
+task="${selection%% *}"
+if [[ "$task" == "macos:cli" ]]; then
   args="$(gum input --placeholder "CLI args (e.g. status, history --hours 24)" || true)"
+  ui_step "Running: mise run macos:cli -- ${args}"
   # shellcheck disable=SC2086
   exec mise run macos:cli -- ${args}
 fi
 
-exec mise run "${choice}"
+ui_step "Running: mise run $task"
+exec mise run "$task"

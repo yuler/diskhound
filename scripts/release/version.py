@@ -41,7 +41,7 @@ def plan():
     if previous:
         run("git", "merge-base", "--is-ancestor", previous, sha)
     ref = f"{previous}..{sha}" if previous else sha
-    log = run("git", "log", "--first-parent", "--format=%H %s", ref, "--", "macos", "scripts/release")
+    log = run("git", "log", "--first-parent", "--format=%H %s", ref, "--", "macos", "scripts/release", "scripts/macos-bundle.sh")
     if not log:
         return
     changes = []

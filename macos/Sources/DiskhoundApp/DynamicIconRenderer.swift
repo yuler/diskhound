@@ -40,6 +40,9 @@ enum DynamicIconRenderer {
         let image = NSImage(size: size, flipped: true) { rect in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             drawArtwork(in: ctx, rect: rect, gauge: gauge, style: style)
+            if case .dock = style, DiskhoundPaths.isDevBundle {
+                drawDevDockBadge(in: rect)
+            }
             return true
         }
         image.isTemplate = false
@@ -78,6 +81,17 @@ enum DynamicIconRenderer {
                 height: iconSize
             )
             drawArtwork(in: ctx, rect: iconRect, gauge: gauge, style: .menuBar(isDarkMenuBar: isDark))
+            if DiskhoundPaths.isDevBundle {
+                let dotSize: CGFloat = 5.0
+                let dotRect = NSRect(
+                    x: iconRect.maxX - dotSize + 1.0,
+                    y: iconRect.minY,
+                    width: dotSize,
+                    height: dotSize
+                )
+                NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1.0).setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+            }
 
             if showMetric {
                 let metricX = iconSize + iconSpacing
@@ -110,6 +124,38 @@ enum DynamicIconRenderer {
         }
         image.isTemplate = false
         return image
+    }
+
+    /// Draws an amber DEV pill badge on the Dock icon for Canary builds.
+    private static func drawDevDockBadge(in rect: NSRect) {
+        let scale = min(rect.width, rect.height) / 1024.0
+        let badgeRect = NSRect(
+            x: rect.minX + 470.0 * scale,
+            y: rect.minY + 708.0 * scale,
+            width: 430.0 * scale,
+            height: 196.0 * scale
+        )
+        let pill = NSBezierPath(roundedRect: badgeRect, xRadius: 56.0 * scale, yRadius: 56.0 * scale)
+        NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1.0).setFill()
+        pill.fill()
+        NSColor(srgbRed: 0.12, green: 0.08, blue: 0.02, alpha: 0.85).setStroke()
+        pill.lineWidth = 10.0 * scale
+        pill.stroke()
+
+        let font = NSFont.systemFont(ofSize: 124.0 * scale, weight: .black)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor(srgbRed: 0.10, green: 0.07, blue: 0.02, alpha: 1.0),
+        ]
+        let text = "DEV" as NSString
+        let textSize = text.size(withAttributes: attrs)
+        let textRect = NSRect(
+            x: badgeRect.midX - textSize.width / 2.0,
+            y: badgeRect.midY - textSize.height / 2.0,
+            width: textSize.width,
+            height: textSize.height
+        )
+        text.draw(in: textRect, withAttributes: attrs)
     }
 
     // MARK: - Core Vector Artwork (Canonical 1024x1024 y-down space)
