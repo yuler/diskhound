@@ -66,6 +66,7 @@ struct DiskhoundTimelineProvider: TimelineProvider {
 
         let relayClient = client
         let vaultCache = cache
+        nonisolated(unsafe) let finish = completion
         Task {
             var entry = initialEntry
             if let fresh = try? await relayClient.fetchVaultState(credentials: credentials) {
@@ -82,7 +83,7 @@ struct DiskhoundTimelineProvider: TimelineProvider {
                 )
             }
             let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date()
-            completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+            finish(Timeline(entries: [entry], policy: .after(nextRefresh)))
         }
     }
 
@@ -155,7 +156,7 @@ struct DiskhoundWidgetEntryView: View {
                 }
                 Text(host.online ? "Online" : "Offline")
                     .font(.caption2)
-                    .foregroundStyle(host.online ? .secondary : .orange)
+                    .foregroundStyle(host.online ? Color.secondary : Color.orange)
             }
             .containerBackground(.fill.tertiary, for: .widget)
         } else {
