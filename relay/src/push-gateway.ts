@@ -52,12 +52,13 @@ export function registerPushGatewayRoute(
   options: {
     pushDispatcher: PushDispatcher;
     rateLimit?: RateLimiterOptions;
+    rateLimiter?: SlidingWindowRateLimiter;
     now: () => Date;
   }
 ): void {
-  const limiter = new SlidingWindowRateLimiter(
-    options.rateLimit ?? { maxRequests: 60, windowMs: 60_000 }
-  );
+  const limiter =
+    options.rateLimiter ??
+    new SlidingWindowRateLimiter(options.rateLimit ?? { maxRequests: 60, windowMs: 60_000 });
 
   app.post("/v1/push/forward", async (c) => {
     const ip = clientIpKey(c);

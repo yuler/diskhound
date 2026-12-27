@@ -77,7 +77,7 @@ export const TIME_LABELS_EN: Record<
   "30d": ["30d ago", "21d ago", "14d ago", "7d ago", "Now"],
 };
 
-export const INSTALL_COMMAND = "./macos/scripts/install.sh";
+export const INSTALL_COMMAND = "./scripts/macos-install.sh";
 
 export interface SiteCopy {
   langLabel: string;

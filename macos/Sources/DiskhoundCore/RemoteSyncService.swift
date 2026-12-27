@@ -23,6 +23,7 @@ public actor RemoteSyncService {
 
     internal var activeCleanup: ActiveCleanup?
     internal var wsLoopTask: Task<Void, Never>?
+    internal var wsLoopId: UUID?
     internal var currentSocket: URLSessionWebSocketTask?
     private var lastHeartbeatAt: Date?
     private var lastBundleAt: Date?

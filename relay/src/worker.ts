@@ -9,6 +9,7 @@ import type {
 import { hashToken } from "./crypto";
 import { D1RelayStore } from "./d1-store";
 import { runOfflineSweep } from "./offline-sweep";
+import { SlidingWindowRateLimiter } from "./push-gateway";
 import type { PushDispatcher } from "./types";
 import { DurableObjectHub, VaultHubDO } from "./vault-do";
 
@@ -23,14 +24,29 @@ export interface WorkerEnv {
   APNS_KEY_P8?: string;
 }
 
+const workerPushGatewayRateLimiter = new SlidingWindowRateLimiter({
+  maxRequests: 60,
+  windowMs: 60_000,
+});
+
+let cachedPushDispatcherKey: string | null = null;
+let cachedPushDispatcher: PushDispatcher | null = null;
+
 function buildPushDispatcher(env: WorkerEnv): PushDispatcher {
   if (env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_KEY_P8) {
-    return new DirectApnsDispatcher({
+    const bundleId = env.APNS_BUNDLE_ID ?? "dev.yuler.diskhound";
+    const cacheKey = `${env.APNS_KEY_ID}|${env.APNS_TEAM_ID}|${bundleId}|${env.APNS_KEY_P8}`;
+    if (cachedPushDispatcher && cachedPushDispatcherKey === cacheKey) {
+      return cachedPushDispatcher;
+    }
+    cachedPushDispatcher = new DirectApnsDispatcher({
       keyId: env.APNS_KEY_ID,
       teamId: env.APNS_TEAM_ID,
-      bundleId: env.APNS_BUNDLE_ID ?? "dev.yuler.diskhound",
+      bundleId,
       privateKeyPem: env.APNS_KEY_P8,
     });
+    cachedPushDispatcherKey = cacheKey;
+    return cachedPushDispatcher;
   }
   return new NoopPushDispatcher();
 }
@@ -76,6 +92,7 @@ export default {
       store,
       hub,
       pushDispatcher: buildPushDispatcher(env),
+      pushGatewayRateLimiter: workerPushGatewayRateLimiter,
     });
     return app.fetch(request);
   },

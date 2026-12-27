@@ -155,11 +155,16 @@ export class VaultHubDO {
     }
 
     if (frame.type === "command.ack") {
-      await this.store.updateCommandStatus({
+      const updated = await this.store.updateCommandStatus({
+        vaultId: meta.vaultId,
+        targetDeviceId: meta.deviceId,
         commandId: frame.commandId,
         status: "running",
         now,
       });
+      if (!updated) {
+        return;
+      }
       this.broadcastToClientsLocal({
         type: "command.ack",
         commandId: frame.commandId,
@@ -170,11 +175,16 @@ export class VaultHubDO {
     }
 
     if (frame.type === "command.progress") {
-      await this.store.updateCommandStatus({
+      const updated = await this.store.updateCommandStatus({
+        vaultId: meta.vaultId,
+        targetDeviceId: meta.deviceId,
         commandId: frame.commandId,
         status: "running",
         now,
       });
+      if (!updated) {
+        return;
+      }
       this.broadcastToClientsLocal({
         type: "command.progress",
         commandId: frame.commandId,
@@ -185,12 +195,17 @@ export class VaultHubDO {
     }
 
     if (frame.type === "command.result") {
-      await this.store.updateCommandStatus({
+      const updated = await this.store.updateCommandStatus({
+        vaultId: meta.vaultId,
+        targetDeviceId: meta.deviceId,
         commandId: frame.commandId,
         status: frame.status,
         resultBlob: JSON.stringify(frame.envelope),
         now,
       });
+      if (!updated) {
+        return;
+      }
       this.broadcastToClientsLocal({
         type: "command.result",
         commandId: frame.commandId,

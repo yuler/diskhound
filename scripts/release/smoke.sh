@@ -14,7 +14,7 @@ umask 022
 mkdir "$temp/archives" "$temp/out"
 for n in 1 2; do
   export VERSION="0.1.$n" BUILD_NUMBER="34000$n"
-  bash scripts/bundle.sh "$products" "$temp/Diskhound.app" release
+  bash ../scripts/macos-bundle.sh "$products" "$temp/Diskhound.app" release
   codesign -fs - --deep "$temp/Diskhound.app"
   ditto -c -k --sequesterRsrc --keepParent "$temp/Diskhound.app" "$temp/archives/Diskhound-$VERSION.zip"
 done

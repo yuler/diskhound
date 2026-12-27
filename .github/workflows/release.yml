@@ -6,6 +6,7 @@ on:
     paths:
       - "macos/**"
       - "scripts/release/**"
+      - "scripts/macos-bundle.sh"
   workflow_dispatch:
 
 permissions:
@@ -39,6 +40,7 @@ jobs:
         if: steps.plan.outputs.version != ''
         working-directory: macos
         run: |
+          printf 'let diskhoundBuildVersion = "%s"\n' "${{ steps.plan.outputs.version }}" > Sources/diskhound/BuildVersion.swift
           swift build -c release --arch arm64 --arch x86_64
           {
             echo "PRODUCTS=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"

@@ -271,7 +271,7 @@ export class D1RelayStore implements RelayStore {
   }
 
   async revokeDevice(vaultId: string, deviceId: string): Promise<boolean> {
-    const [, , , deleteDevice] = await this.db.batch([
+    const [, , , , deleteDevice] = await this.db.batch([
       this.db
         .prepare("DELETE FROM telemetry_latest WHERE device_id = ? AND vault_id = ?")
         .bind(deviceId, vaultId),
@@ -280,6 +280,9 @@ export class D1RelayStore implements RelayStore {
         .bind(deviceId, vaultId),
       this.db
         .prepare("DELETE FROM events WHERE device_id = ? AND vault_id = ?")
+        .bind(deviceId, vaultId),
+      this.db
+        .prepare("DELETE FROM commands WHERE target_device_id = ? AND vault_id = ?")
         .bind(deviceId, vaultId),
       this.db
         .prepare("DELETE FROM devices WHERE device_id = ? AND vault_id = ?")
@@ -373,8 +376,12 @@ export class D1RelayStore implements RelayStore {
     await this.db.batch([
       this.db
         .prepare(
-          `INSERT OR REPLACE INTO events (event_id, vault_id, device_id, event_blob, created_at)
-           VALUES (?, ?, ?, ?, ?)`
+          `INSERT INTO events (event_id, vault_id, device_id, event_blob, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(event_id) DO UPDATE SET
+             event_blob = excluded.event_blob,
+             created_at = excluded.created_at
+           WHERE events.vault_id = excluded.vault_id AND events.device_id = excluded.device_id`
         )
         .bind(input.eventId, input.vaultId, input.deviceId, input.eventBlob, input.createdAt),
       this.db
@@ -509,24 +516,36 @@ export class D1RelayStore implements RelayStore {
   }
 
   async updateCommandStatus(input: {
+    vaultId: string;
+    targetDeviceId: string;
     commandId: string;
     status: string;
     resultBlob?: string | null;
     now: string;
-  }): Promise<void> {
+  }): Promise<boolean> {
     if (input.resultBlob === undefined) {
-      await this.db
-        .prepare("UPDATE commands SET status = ?, updated_at = ? WHERE command_id = ?")
-        .bind(input.status, input.now, input.commandId)
+      const res = await this.db
+        .prepare(
+          "UPDATE commands SET status = ?, updated_at = ? WHERE command_id = ? AND vault_id = ? AND target_device_id = ?"
+        )
+        .bind(input.status, input.now, input.commandId, input.vaultId, input.targetDeviceId)
         .run();
-      return;
+      return (res.meta.changes ?? 0) > 0;
     }
-    await this.db
+    const res = await this.db
       .prepare(
-        "UPDATE commands SET status = ?, result_blob = ?, updated_at = ? WHERE command_id = ?"
+        "UPDATE commands SET status = ?, result_blob = ?, updated_at = ? WHERE command_id = ? AND vault_id = ? AND target_device_id = ?"
       )
-      .bind(input.status, input.resultBlob, input.now, input.commandId)
+      .bind(
+        input.status,
+        input.resultBlob,
+        input.now,
+        input.commandId,
+        input.vaultId,
+        input.targetDeviceId
+      )
       .run();
+    return (res.meta.changes ?? 0) > 0;
   }
 
   async findStaleAlwaysOnHosts(cutoffIso: string): Promise<DeviceRecord[]> {

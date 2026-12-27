@@ -331,11 +331,13 @@ export interface RelayStore {
   getCommand(vaultId: string, targetDeviceId: string, commandId: string): Promise<CommandRecord | null>;
 
   updateCommandStatus(input: {
+    vaultId: string;
+    targetDeviceId: string;
     commandId: string;
     status: string;
     resultBlob?: string | null;
     now: string;
-  }): Promise<void>;
+  }): Promise<boolean>;
 
   findStaleAlwaysOnHosts(cutoffIso: string): Promise<DeviceRecord[]>;
   markHostOfflineAlerted(deviceId: string, alertedAtIso: string): Promise<void>;
