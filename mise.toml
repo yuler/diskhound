@@ -3,8 +3,8 @@
 # Swift itself is not managed by mise: macOS tasks use Xcode/CLT system Swift so macOS SDK & SwiftUI work reliably.
 
 [tools]
-bun = "1.3.3"
-gum = "0.17.0"
+bun = "1.3"
+gum = "0.17"
 
 # ─── Workspace ───────────────────────────────────────────────────────────────
 
@@ -28,22 +28,27 @@ depends = ["macos:build", "website:build"]
 description = "Run macOS tests and shell syntax checks"
 run = [
   "mise run macos:test",
-  "bash -n scripts/*.sh macos/scripts/*.sh",
+  "bash -n scripts/*.sh scripts/lib/*.sh scripts/release/*.sh",
+  "python3 -B -m unittest discover -s scripts/release",
 ]
+
+[tasks.check]
+description = "Run all verification checks (tests + shell syntax)"
+depends = ["test"]
 
 [tasks.clean]
 description = "Clean macOS and website build artifacts"
 depends = ["macos:clean", "website:clean"]
 
 [tasks."assets:sync"]
-description = "Generate and distribute macOS app/menubar icons and website favicons from design/"
+description = "Generate and distribute macOS app/menubar icons (including Dev icon) and website favicons from design/"
 run = "./scripts/sync-assets.sh"
 
 # ─── macOS ───────────────────────────────────────────────────────────────────
 
 [tasks."macos:dev"]
-description = "Build debug binaries, assemble dev Diskhound.app, restart, and launch it"
-run = "./macos/scripts/dev.sh"
+description = "Build debug Diskhound Dev.app in macos/.build/ and launch it"
+run = "./scripts/macos-dev.sh"
 
 [tasks."macos:build"]
 description = "Build macOS app and CLI (release)"
@@ -66,13 +71,31 @@ dir = "macos"
 run = "rm -rf .build dist"
 
 [tasks."macos:install"]
-description = "Build release bundle, install /Applications/Diskhound.app + ~/.local/bin/diskhound, then launch or restart it"
-run = "./macos/scripts/install.sh"
+description = "Build local Release Diskhound Dev.app, install to /Applications/Diskhound Dev.app, and launch"
+run = "./scripts/macos-install.sh"
+
+[tasks."macos:install:prod"]
+description = "Download latest signed Diskhound.app from GitHub Releases and install to /Applications/Diskhound.app"
+run = "./scripts/macos-install-prod.sh"
 
 [tasks."macos:cli"]
 description = "Run the diskhound CLI (pass args after --, e.g. mise run macos:cli -- status)"
 dir = "macos"
 run = "swift run diskhound"
+
+# ─── CLI ─────────────────────────────────────────────────────────────────────
+
+[tasks."cli:install"]
+description = "Build local diskhound CLI (debug; pass -- --release for release) and symlink ~/.local/bin/diskhound"
+run = "./scripts/cli-install.sh local"
+
+[tasks."cli:install:prod"]
+description = "Download production diskhound CLI from GitHub Releases and symlink ~/.local/bin/diskhound"
+run = "./scripts/cli-install.sh prod"
+
+[tasks."cli:status"]
+description = "Show whether ~/.local/bin/diskhound points to local or prod"
+run = "./scripts/cli-install.sh status"
 
 # ─── Website ─────────────────────────────────────────────────────────────────
 

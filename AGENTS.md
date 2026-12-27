@@ -24,3 +24,23 @@ Guidelines for coding agents for this repo
 - **Restricted skills**: Do not use superpower or other speculative-driven skills unless explicitly declared.
 - **Table alignment**: Markdown tables must be auto-aligned (pad columns so pipes line up).
 
+## Repository Layout & Common Commands
+
+- `macos/` — SwiftPM package (`DiskhoundCore`, `DiskhoundApp`, `diskhound` CLI)
+- `website/` — Vite + React static website (`bun`)
+- `scripts/` — All build, install, asset sync, menu, and release scripts (`scripts/lib/ui.sh` provides shared `gum` UI helpers)
+- `design/` — Source brand/icon assets (`mise run assets:sync`)
+- `prototypes/` — Throwaway HTML prototypes (`mise run prototypes`)
+- `docs/` — Architecture, UX, and release docs
+
+| Task                          | Purpose                                                                       |
+| ----------------------------- | ----------------------------------------------------------------------------- |
+| `mise run menu`               | Interactive task picker (`gum`)                                               |
+| `mise run macos:dev`          | Build Debug `Diskhound Dev.app` in `macos/.build/` and launch                 |
+| `mise run macos:install`      | Build Release `Diskhound Dev.app` (Canary) to `/Applications/Diskhound Dev.app` |
+| `mise run macos:install:prod` | Download signed production `Diskhound.app` to `/Applications/Diskhound.app`   |
+| `mise run cli:install`        | Build local `diskhound` CLI and symlink `~/.local/bin/diskhound`              |
+| `mise run cli:install:prod`   | Download/cache production CLI and symlink `~/.local/bin/diskhound`            |
+| `mise run cli:status`         | Show whether `~/.local/bin/diskhound` points to `local` or `prod`             |
+| `mise run check`              | Run Swift tests, shell syntax checks, and release script unit tests           |
+
