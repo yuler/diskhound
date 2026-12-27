@@ -13,11 +13,13 @@ export interface ApnsDirectConfig {
 
 export interface GatewayPushConfig {
   gatewayUrl: string;
+  gatewayToken?: string;
   fetchImpl?: FetchLike;
 }
 
 function stripPemHeaders(pem: string): string {
   return pem
+    .replace(/\\n/g, "\n")
     .replace(/-----BEGIN [A-Z ]+-----/g, "")
     .replace(/-----END [A-Z ]+-----/g, "")
     .replace(/\s+/g, "");
@@ -188,10 +190,12 @@ export class DirectApnsDispatcher implements PushDispatcher {
  */
 export class OfficialGatewayPushDispatcher implements PushDispatcher {
   private readonly gatewayUrl: string;
+  private readonly gatewayToken?: string;
   private readonly fetchImpl: FetchLike;
 
   constructor(config: GatewayPushConfig) {
     this.gatewayUrl = config.gatewayUrl.replace(/\/+$/, "");
+    this.gatewayToken = config.gatewayToken;
     this.fetchImpl = config.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
@@ -204,9 +208,14 @@ export class OfficialGatewayPushDispatcher implements PushDispatcher {
       };
     }
 
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (this.gatewayToken) {
+      headers.authorization = `Bearer ${this.gatewayToken}`;
+    }
+
     const response = await this.fetchImpl(`${this.gatewayUrl}/v1/push/forward`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify({
         apnsToken: message.apnsToken,
         apnsEnv: message.apnsEnv,

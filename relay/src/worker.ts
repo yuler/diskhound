@@ -34,7 +34,7 @@ let cachedPushDispatcher: PushDispatcher | null = null;
 
 function buildPushDispatcher(env: WorkerEnv): PushDispatcher {
   if (env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_KEY_P8) {
-    const bundleId = env.APNS_BUNDLE_ID ?? "dev.yuler.diskhound";
+    const bundleId = env.APNS_BUNDLE_ID ?? "dev.yuler.diskhound.ios";
     const cacheKey = `${env.APNS_KEY_ID}|${env.APNS_TEAM_ID}|${bundleId}|${env.APNS_KEY_P8}`;
     if (cachedPushDispatcher && cachedPushDispatcherKey === cacheKey) {
       return cachedPushDispatcher;

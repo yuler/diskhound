@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import type { ServerWebSocket } from "bun";
 import {
   DirectApnsDispatcher,
@@ -36,15 +38,26 @@ function buildPushDispatcherFromEnv(): PushDispatcher {
   const keyId = process.env.APNS_KEY_ID;
   const teamId = process.env.APNS_TEAM_ID;
   const privateKeyPem = process.env.APNS_KEY_P8;
-  const bundleId = process.env.APNS_BUNDLE_ID ?? "dev.yuler.diskhound";
+  const bundleId = process.env.APNS_BUNDLE_ID ?? "dev.yuler.diskhound.ios";
   if (keyId && teamId && privateKeyPem) {
     return new DirectApnsDispatcher({ keyId, teamId, bundleId, privateKeyPem });
   }
   const gatewayUrl = process.env.PUSH_GATEWAY_URL;
   if (gatewayUrl) {
-    return new OfficialGatewayPushDispatcher({ gatewayUrl });
+    return new OfficialGatewayPushDispatcher({
+      gatewayUrl,
+      gatewayToken: process.env.PUSH_GATEWAY_TOKEN || undefined,
+    });
   }
   return new NoopPushDispatcher();
+}
+
+function parsePositiveIntEnv(value: string | undefined): number | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : undefined;
 }
 
 function extractWsToken(req: Request): string | null {
@@ -60,7 +73,12 @@ function extractWsToken(req: Request): string | null {
 }
 
 export function startBunServer(options: BunServerOptions = {}): RunningBunRelay {
-  const store = new SqliteRelayStore(options.dbPath ?? process.env.SQLITE_PATH ?? ":memory:");
+  const dbPath =
+    options.dbPath ?? process.env.DATABASE_PATH ?? process.env.SQLITE_PATH ?? ":memory:";
+  if (dbPath !== ":memory:") {
+    mkdirSync(dirname(dbPath), { recursive: true });
+  }
+  const store = new SqliteRelayStore(dbPath);
   const hub = new MemoryVaultHub();
   const pushDispatcher = options.pushDispatcher ?? buildPushDispatcherFromEnv();
   const app = createApp({
@@ -120,7 +138,10 @@ export function startBunServer(options: BunServerOptions = {}): RunningBunRelay 
     },
   });
 
-  const sweepIntervalMs = options.offlineSweepIntervalMs ?? 5 * 60 * 1000;
+  const sweepIntervalMs =
+    options.offlineSweepIntervalMs ??
+    parsePositiveIntEnv(process.env.OFFLINE_SWEEP_INTERVAL_MS) ??
+    5 * 60 * 1000;
   const offlineThresholdMs = options.offlineThresholdMs ?? 15 * 60 * 1000;
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
   if (sweepIntervalMs > 0) {
@@ -157,7 +178,7 @@ export function startBunServer(options: BunServerOptions = {}): RunningBunRelay 
 
 if (import.meta.main) {
   const running = startBunServer({
-    dbPath: process.env.SQLITE_PATH ?? "./data/diskhound-relay.sqlite",
+    dbPath: process.env.DATABASE_PATH ?? process.env.SQLITE_PATH ?? "./data/diskhound-relay.db",
   });
   console.log(`Diskhound relay listening on ${running.url}`);
 }
