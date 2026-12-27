@@ -19,6 +19,7 @@ export interface GatewayPushConfig {
 
 function stripPemHeaders(pem: string): string {
   return pem
+    .replace(/\\n/g, "\n")
     .replace(/-----BEGIN [A-Z ]+-----/g, "")
     .replace(/-----END [A-Z ]+-----/g, "")
     .replace(/\s+/g, "");
