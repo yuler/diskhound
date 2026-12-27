@@ -164,12 +164,13 @@ private extension RemoteSyncService {
             await sendFrameOnCurrentSocket(.pong(timestamp: Date()))
         case let .commandDispatch(commandId, targetDeviceId, envelope):
             Task { [weak self] in
-                await self?.handleCommandDispatch(
+                guard let self else { return }
+                await self.handleCommandDispatch(
                     commandId: commandId,
                     targetDeviceId: targetDeviceId,
                     envelope: envelope
                 ) { outgoing in
-                    await self?.sendFrameOnCurrentSocket(outgoing)
+                    await self.sendFrameOnCurrentSocket(outgoing)
                 }
             }
         case let .commandCancel(commandId, _):
