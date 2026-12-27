@@ -40,6 +40,10 @@ struct DiskhoundWidgetEntry: TimelineEntry, Sendable {
     )
 }
 
+private struct SendableCompletion<Value>: @unchecked Sendable {
+    let call: (Value) -> Void
+}
+
 // MARK: - Timeline Provider
 
 struct DiskhoundTimelineProvider: TimelineProvider {
@@ -66,7 +70,7 @@ struct DiskhoundTimelineProvider: TimelineProvider {
 
         let relayClient = client
         let vaultCache = cache
-        nonisolated(unsafe) let finish = completion
+        let finish = SendableCompletion(call: completion)
         Task {
             var entry = initialEntry
             if let fresh = try? await relayClient.fetchVaultState(credentials: credentials) {
@@ -83,7 +87,7 @@ struct DiskhoundTimelineProvider: TimelineProvider {
                 )
             }
             let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date()
-            finish(Timeline(entries: [entry], policy: .after(nextRefresh)))
+            finish.call(Timeline(entries: [entry], policy: .after(nextRefresh)))
         }
     }
 
