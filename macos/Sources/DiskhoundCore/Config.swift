@@ -40,6 +40,8 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
     public var spikeDropGB: Double
     public var spikeWindowMinutes: Int
     public var spikeCooldownMinutes: Int
+    /// Remote iOS companion sync and emergency control settings (see RemoteConfig.swift).
+    public var remote: RemoteConfig
 
     public init(
         volumePath: String = "/",
@@ -55,7 +57,8 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
         watchedDirectories: [WatchedDirectory] = DiskhoundConfig.defaultWatchedDirectories,
         spikeDropGB: Double = 1.0,
         spikeWindowMinutes: Int = 10,
-        spikeCooldownMinutes: Int = 30
+        spikeCooldownMinutes: Int = 30,
+        remote: RemoteConfig = RemoteConfig()
     ) {
         self.volumePath = volumePath
         self.warningGB = warningGB
@@ -71,6 +74,7 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
         self.spikeDropGB = spikeDropGB
         self.spikeWindowMinutes = spikeWindowMinutes
         self.spikeCooldownMinutes = spikeCooldownMinutes
+        self.remote = remote
     }
 
     public static let defaultWatchedDirectories: [WatchedDirectory] = [
@@ -98,151 +102,7 @@ public struct DiskhoundConfig: Sendable, Codable, Equatable {
     ]
 }
 
-public enum CleanupRisk: String, Sendable, Codable, CaseIterable {
-    case safe
-    case moderate
-    case caution
-}
-
-public struct CleanupRecipe: Sendable, Codable, Equatable, Identifiable {
-    public var id: String
-    public var name: String
-    public var description: String
-    public var command: String
-    public var targetPaths: [String]
-    public var risk: CleanupRisk
-
-    public init(
-        id: String,
-        name: String,
-        description: String,
-        command: String,
-        targetPaths: [String] = [],
-        risk: CleanupRisk = .safe
-    ) {
-        self.id = id
-        self.name = name
-        self.description = description
-        self.command = command
-        self.targetPaths = targetPaths
-        self.risk = risk
-    }
-
-    public static let defaultRecipes: [CleanupRecipe] = [
-        CleanupRecipe(
-            id: "xcode-derived-data",
-            name: "Clean Xcode DerivedData",
-            description: "Remove Xcode intermediate build artifacts (safe to rebuild).",
-            command: "rm -rf ~/Library/Developer/Xcode/DerivedData/*",
-            targetPaths: ["~/Library/Developer/Xcode/DerivedData"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "homebrew-cache",
-            name: "Prune Homebrew Cache",
-            description: "Remove old Homebrew downloads and outdated formula versions.",
-            command: "brew cleanup --prune=all -s",
-            targetPaths: ["~/Library/Caches/Homebrew"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "pnpm-store-prune",
-            name: "Prune pnpm Store",
-            description: "Remove unreferenced packages from the global pnpm store (packages used by active projects remain).",
-            command: "pnpm store prune",
-            targetPaths: ["~/Library/pnpm/store"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "npm-cache-clean",
-            name: "Clean npm Cache",
-            description: "Clear npm's download cache, npx cache, and legacy cache folders.",
-            command: "npm cache clean --force && rm -rf ~/.npm/_npx ~/.npm/content-v2 ~/.npm/index-v5 ~/.npm/node-sass",
-            targetPaths: ["~/.npm"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "ios-simulator-caches",
-            name: "Clean iOS Simulator Caches",
-            description: "Delete unavailable simulator runtimes and clear CoreSimulator caches.",
-            command: "xcrun simctl delete unavailable && rm -rf ~/Library/Developer/CoreSimulator/Caches/*",
-            targetPaths: ["~/Library/Developer/CoreSimulator/Caches"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "google-caches",
-            name: "Clean Google & Chrome Caches",
-            description: "Clear Google and Chrome rebuildable browser caches.",
-            command: "rm -rf ~/Library/Caches/Google/*",
-            targetPaths: ["~/Library/Caches/Google"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "go-build-cache",
-            name: "Clean Go Build Cache",
-            description: "Remove Go compiler build cache (safe to rebuild).",
-            command: "go clean -cache",
-            targetPaths: ["~/Library/Caches/go-build"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "mise-prune-cache",
-            name: "Prune mise Tools & Cache",
-            description: "Remove unused mise tool versions and clear mise download cache.",
-            command: "mise prune -y && rm -rf ~/Library/Caches/mise/*",
-            targetPaths: ["~/Library/Caches/mise"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "gradle-caches",
-            name: "Clean Gradle Caches",
-            description: "Remove Gradle downloaded dependency and build caches.",
-            command: "rm -rf ~/.gradle/caches/*",
-            targetPaths: ["~/.gradle/caches"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "old-user-logs",
-            name: "Clean Old User Logs (>30d)",
-            description: "Delete log files older than 30 days in ~/Library/Logs.",
-            command: "find ~/Library/Logs -type f -mtime +30 -delete",
-            targetPaths: ["~/Library/Logs"],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "ios-simulator-shutdown",
-            name: "Shutdown All iOS Simulators",
-            description: "Stop running iOS Simulator processes to reclaim memory and swap.",
-            command: "xcrun simctl shutdown all",
-            targetPaths: [],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "tm-local-snapshots",
-            name: "Thin Time Machine Local Snapshots",
-            description: "Ask APFS to reclaim purgeable local Time Machine snapshots (up to 20 GB).",
-            command: "tmutil thinlocalsnapshots / 21474836480 4",
-            targetPaths: [],
-            risk: .safe
-        ),
-        CleanupRecipe(
-            id: "docker-prune",
-            name: "Prune Unused Docker Data",
-            description: "Remove stopped containers, dangling images, and unused build cache.",
-            command: "docker system prune -af",
-            targetPaths: ["~/.colima", "~/Library/Containers/com.docker.docker/Data"],
-            risk: .moderate
-        ),
-        CleanupRecipe(
-            id: "gh-runner-work",
-            name: "Clean GitHub Runner _work",
-            description: "Clear stale build workspaces in ~/actions-runner/_work (ensure no job is running).",
-            command: "rm -rf ~/actions-runner/_work/*",
-            targetPaths: ["~/actions-runner/_work"],
-            risk: .caution
-        ),
-    ]
-}
+// CleanupRisk and CleanupRecipe live in CleanupConfig.swift; RemoteConfig lives in RemoteConfig.swift.
 
 public final class ConfigStore: Sendable {
     public let paths: DiskhoundPaths
@@ -292,6 +152,14 @@ public final class ConfigStore: Sendable {
             if let v = attribution["spike_drop_gb"]?.doubleValue { cfg.spikeDropGB = max(0.1, v) }
             if let v = attribution["spike_window_minutes"]?.intValue { cfg.spikeWindowMinutes = max(1, v) }
             if let v = attribution["spike_cooldown_minutes"]?.intValue { cfg.spikeCooldownMinutes = max(1, v) }
+        }
+        if let remote = doc.tables["remote"] {
+            if let v = remote["enabled"]?.boolValue { cfg.remote.enabled = v }
+            if let v = remote["remote_control"]?.boolValue { cfg.remote.remoteControl = v }
+            if let v = remote["relay_url"]?.stringValue, !v.isEmpty { cfg.remote.relayURL = v }
+            if let v = remote["always_on"]?.boolValue { cfg.remote.alwaysOn = v }
+            if let v = remote["heartbeat_seconds"]?.intValue { cfg.remote.heartbeatSeconds = max(30, v) }
+            if let v = remote["bundle_seconds"]?.intValue { cfg.remote.bundleSeconds = max(60, v) }
         }
         if let dirs = doc.arrayTables["watched_directories"] {
             cfg.watchedDirectories = dirs.compactMap { entry in
@@ -346,6 +214,14 @@ public final class ConfigStore: Sendable {
             "spike_drop_gb = \(formatDouble(cfg.spikeDropGB))",
             "spike_window_minutes = \(cfg.spikeWindowMinutes)",
             "spike_cooldown_minutes = \(cfg.spikeCooldownMinutes)",
+            "",
+            "[remote]",
+            "enabled = \(cfg.remote.enabled ? "true" : "false")",
+            "remote_control = \(cfg.remote.remoteControl ? "true" : "false")",
+            "relay_url = \(TOMLCodec.quote(cfg.remote.relayURL))",
+            "always_on = \(cfg.remote.alwaysOn ? "true" : "false")",
+            "heartbeat_seconds = \(cfg.remote.heartbeatSeconds)",
+            "bundle_seconds = \(cfg.remote.bundleSeconds)",
             "",
         ]
 
@@ -406,13 +282,17 @@ public final class ConfigStore: Sendable {
             let targetPaths = entry["target_paths"]?.stringArrayValue ?? []
             let riskStr = entry["risk"]?.stringValue ?? "safe"
             let risk = CleanupRisk(rawValue: riskStr) ?? .safe
+            let allowRemote = entry["allow_remote"]?.boolValue
+            let pinnedQuickAction = entry["pinned_quick_action"]?.boolValue ?? false
             return CleanupRecipe(
                 id: id,
                 name: name,
                 description: description,
                 command: command,
                 targetPaths: targetPaths,
-                risk: risk
+                risk: risk,
+                allowRemote: allowRemote,
+                pinnedQuickAction: pinnedQuickAction
             )
         }
     }
@@ -434,6 +314,12 @@ public final class ConfigStore: Sendable {
             lines.append("command = \(TOMLCodec.quote(r.command))")
             lines.append("target_paths = \(TOMLCodec.encodeStringArray(r.targetPaths))")
             lines.append("risk = \(TOMLCodec.quote(r.risk.rawValue))")
+            if let allowRemote = r.allowRemote {
+                lines.append("allow_remote = \(allowRemote ? "true" : "false")")
+            }
+            if r.pinnedQuickAction {
+                lines.append("pinned_quick_action = true")
+            }
             lines.append("")
         }
 

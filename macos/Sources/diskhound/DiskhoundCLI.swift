@@ -51,6 +51,10 @@ struct DiskhoundCLI {
                 try await runTestAlert(service: service, json: json)
             case "config":
                 runConfig(service: service, json: json)
+            case "pair":
+                try await RemoteSubcommands.runPair(service: service, args: subArgs, json: json)
+            case "remote":
+                try await RemoteSubcommands.runRemote(service: service, args: subArgs, json: json)
             default:
                 fputs("Unknown command: \(command)\n\n", stderr)
                 printUsage()
@@ -325,6 +329,9 @@ struct DiskhoundCLI {
           diskhound clean [--dry-run <id> | --run <id>] [--json] List, preview or run cleanup recipes
           diskhound test-alert [--json]                         Send a test alert through hook/webhook
           diskhound config [--json]                             Show paths and active settings
+          diskhound pair --init [--relay <url>] [--json]        Create a new remote vault & pairing URI
+          diskhound pair <uri> [--json]                         Join an existing remote vault
+          diskhound remote status|enable|disable|revoke <id>    Manage remote sync and paired devices
           diskhound skill install [--target <dir>] [--json]     Install Agent SKILL.md
         """)
     }

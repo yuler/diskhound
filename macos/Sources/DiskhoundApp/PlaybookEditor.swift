@@ -11,6 +11,8 @@ struct PlaybookEditorDraft: Identifiable {
     var command: String
     var targetPathsText: String
     var risk: CleanupRisk
+    var allowRemote: Bool?
+    var pinnedQuickAction: Bool
 
     init(recipe: CleanupRecipe) {
         self.id = recipe.id
@@ -20,9 +22,21 @@ struct PlaybookEditorDraft: Identifiable {
         self.command = recipe.command
         self.targetPathsText = recipe.targetPaths.joined(separator: ", ")
         self.risk = recipe.risk
+        self.allowRemote = recipe.allowRemote
+        self.pinnedQuickAction = recipe.pinnedQuickAction
     }
 
-    init(id: String, isNew: Bool, name: String, description: String, command: String, targetPathsText: String, risk: CleanupRisk) {
+    init(
+        id: String,
+        isNew: Bool,
+        name: String,
+        description: String,
+        command: String,
+        targetPathsText: String,
+        risk: CleanupRisk,
+        allowRemote: Bool? = nil,
+        pinnedQuickAction: Bool = false
+    ) {
         self.id = id
         self.isNew = isNew
         self.name = name
@@ -30,6 +44,20 @@ struct PlaybookEditorDraft: Identifiable {
         self.command = command
         self.targetPathsText = targetPathsText
         self.risk = risk
+        self.allowRemote = allowRemote
+        self.pinnedQuickAction = pinnedQuickAction
+    }
+
+    var isBuiltInDefault: Bool {
+        !isNew && toRecipe().isBuiltInDefault
+    }
+
+    var effectiveAllowRemote: Bool {
+        toRecipe().effectiveAllowRemote(isCustom: !isBuiltInDefault)
+    }
+
+    var canPinQuickAction: Bool {
+        toRecipe().canPinQuickAction(isCustom: !isBuiltInDefault)
     }
 
     static func newDraft() -> PlaybookEditorDraft {
@@ -50,14 +78,21 @@ struct PlaybookEditorDraft: Identifiable {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return CleanupRecipe(
+        let candidate = CleanupRecipe(
             id: id,
             name: cleanName,
             description: description.trimmingCharacters(in: .whitespacesAndNewlines),
             command: command.trimmingCharacters(in: .whitespacesAndNewlines),
             targetPaths: paths,
-            risk: risk
+            risk: risk,
+            allowRemote: allowRemote,
+            pinnedQuickAction: pinnedQuickAction
         )
+        var finalRecipe = candidate
+        if !candidate.canPinQuickAction(isCustom: !candidate.isBuiltInDefault) {
+            finalRecipe.pinnedQuickAction = false
+        }
+        return finalRecipe
     }
 }
 
@@ -100,6 +135,33 @@ struct PlaybookEditorSheet: View {
                         Text(l.risk(risk))
                     }
                 }
+            }
+            HairlineDivider()
+            HStack {
+                Text(l.t("Allow remote execution", "允许远程执行")).foregroundStyle(.secondary)
+                Spacer()
+                VercelToggle(isOn: Binding(
+                    get: { draft.effectiveAllowRemote },
+                    set: { draft.allowRemote = $0 }
+                ))
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l.t("Pin for lock-screen quick action", "固定到锁屏快捷操作"))
+                        .foregroundStyle(draft.canPinQuickAction ? .secondary : .tertiary)
+                    if !draft.canPinQuickAction {
+                        Text(l.t("Only built-in safe cleanups can be pinned.", "仅内置安全清理项可固定到锁屏。"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer()
+                VercelToggle(isOn: Binding(
+                    get: { draft.canPinQuickAction && draft.pinnedQuickAction },
+                    set: { draft.pinnedQuickAction = $0 }
+                ))
+                .disabled(!draft.canPinQuickAction)
+                .opacity(draft.canPinQuickAction ? 1 : 0.45)
             }
             HStack {
                 if onDelete != nil {

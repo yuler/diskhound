@@ -1,5 +1,7 @@
 import AppKit
 import Darwin
+import DiskhoundCore
+import UserNotifications
 
 @MainActor
 enum AppLifecycle {
@@ -51,5 +53,92 @@ extension AppState {
         // A cancelled quit must not relaunch the app on a later, unrelated exit.
         center.removeObserver(observer)
         isRelaunching = false
+    }
+
+    func refreshNotificationStatus() async {
+        guard Bundle.main.bundleIdentifier != nil else {
+            notificationAuthStatus = .notDetermined
+            return
+        }
+        notificationAuthStatus = await Self.currentNotificationAuthorizationStatus()
+    }
+
+    private nonisolated static func currentNotificationAuthorizationStatus() async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
+        }
+    }
+
+    func openNotificationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func sendTestAlert() async {
+        guard let service else { return }
+        testAlertStatus = l10n.t("Sending...", "发送中...")
+        if config.localNotificationsEnabled && Bundle.main.bundleIdentifier != nil {
+            await refreshNotificationStatus()
+            if notificationAuthStatus == .notDetermined {
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                await refreshNotificationStatus()
+            }
+            if notificationAuthStatus == .denied {
+                let hasOtherChannels = !config.alertCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !config.alertWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if !hasOtherChannels {
+                    testAlertStatus = l10n.t(
+                        "Notifications are disabled in System Settings.",
+                        "系统设置中未开启通知权限。"
+                    )
+                    return
+                }
+            }
+        }
+        do {
+            let (_, outcome) = try await service.sendTestAlert(allowedPaths: allowedPaths, localNotifier: Self.makeLocalNotifier())
+            if outcome.delivered {
+                testAlertStatus = l10n.t("Delivered successfully", "发送成功")
+            } else if outcome.errors.isEmpty {
+                testAlertStatus = l10n.t(
+                    "No alert channel enabled (configure Command Hook, Webhook, or Local Notifications)",
+                    "未启用任何告警渠道（请配置命令钩子、Webhook 或本地通知）"
+                )
+            } else {
+                testAlertStatus = l10n.t("Failed: ", "发送失败：") + outcome.errors.joined(separator: "; ")
+            }
+            reloadHistory()
+        } catch {
+            testAlertStatus = l10n.t("Error: ", "错误：") + error.localizedDescription
+        }
+    }
+
+    func requestNotificationPermissionIfBundled() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    static func makeLocalNotifier() -> (@Sendable (String, String) -> Void)? {
+        if Bundle.main.bundleIdentifier != nil {
+            return { title, body in
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = body
+                content.sound = .default
+                let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+                UNUserNotificationCenter.current().add(req)
+            }
+        }
+        return { title, body in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            let escapedTitle = title.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            let escapedBody = body.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            process.arguments = ["-e", "display notification \"\(escapedBody)\" with title \"\(escapedTitle)\""]
+            try? process.run()
+        }
     }
 }

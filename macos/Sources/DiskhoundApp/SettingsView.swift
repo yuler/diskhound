@@ -3,7 +3,7 @@ import SwiftUI
 import DiskhoundCore
 
 enum SettingsSection: CaseIterable {
-    case general, monitoring, directories, alerts, config
+    case general, monitoring, directories, alerts, remote, config
 
     func label(_ l: L10n) -> String {
         switch self {
@@ -11,6 +11,7 @@ enum SettingsSection: CaseIterable {
         case .monitoring: l.t("Monitoring", "监控")
         case .directories: l.t("Folders", "目录")
         case .alerts: l.t("Alerts", "告警")
+        case .remote: l.t("Remote", "远程")
         case .config: l.t("Config", "配置")
         }
     }
@@ -21,6 +22,7 @@ enum SettingsSection: CaseIterable {
         case .monitoring: "slider.horizontal.3"
         case .directories: "folder"
         case .alerts: "bell"
+        case .remote: "antenna.radiowaves.left.and.right"
         case .config: "doc"
         }
     }
@@ -51,6 +53,7 @@ struct SettingsView: View {
                 case .monitoring: monitoring
                 case .directories: directories
                 case .alerts: alerts
+                case .remote: RemoteSettingsSection(appState: appState)
                 case .config: configFiles
                 }
                 Spacer(minLength: 0)

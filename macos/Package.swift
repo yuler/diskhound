@@ -11,6 +11,9 @@ let package = Package(
         .executable(name: "diskhound", targets: ["diskhound"]),
         .executable(name: "DiskhoundApp", targets: ["DiskhoundApp"]),
     ],
+    dependencies: [
+        .package(path: "../shared"),
+    ],
     targets: [
         .binaryTarget(
             name: "Sparkle",
@@ -19,22 +22,35 @@ let package = Package(
         ),
         .target(
             name: "DiskhoundCore",
+            dependencies: [
+                .product(name: "DiskhoundSync", package: "shared"),
+            ],
             linkerSettings: [
                 .linkedLibrary("sqlite3")
             ]
         ),
         .executableTarget(
             name: "diskhound",
-            dependencies: ["DiskhoundCore"]
+            dependencies: [
+                "DiskhoundCore",
+                .product(name: "DiskhoundSync", package: "shared"),
+            ]
         ),
         .executableTarget(
             name: "DiskhoundApp",
-            dependencies: ["DiskhoundCore", "Sparkle"],
+            dependencies: [
+                "DiskhoundCore",
+                .product(name: "DiskhoundSync", package: "shared"),
+                "Sparkle",
+            ],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .testTarget(
             name: "DiskhoundCoreTests",
-            dependencies: ["DiskhoundCore"]
+            dependencies: [
+                "DiskhoundCore",
+                .product(name: "DiskhoundSync", package: "shared"),
+            ]
         ),
     ]
 )
