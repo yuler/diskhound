@@ -112,7 +112,7 @@ struct CleanupsView: View {
 
     private func description(for recipe: CleanupRecipe) -> (title: String, detail: String, custom: Bool) {
         let l = appState.l10n
-        guard CleanupRecipe.defaultRecipes.contains(recipe) else { return (recipe.name, recipe.description, true) }
+        guard recipe.isBuiltInDefault else { return (recipe.name, recipe.description, true) }
         switch recipe.id {
         case "homebrew-cache":
             return (l.t("Homebrew cache", "Homebrew 缓存"), l.t("Remove old downloads and outdated versions.", "移除旧版本及下载缓存。"), false)

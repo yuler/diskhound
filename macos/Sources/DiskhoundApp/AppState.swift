@@ -41,6 +41,10 @@ final class AppState {
     var testAlertStatus: String?
     var notificationAuthStatus: UNAuthorizationStatus = .notDetermined
     var launchAtLogin: Bool = false
+    var remoteCredentials: RemoteCredentials?
+    var remotePairingURI: String?
+    var remoteStatusMessage: String?
+    var isRemoteBusy: Bool = false
 
     // Persisted UI preferences
     var appTheme: AppTheme {
@@ -69,6 +73,7 @@ final class AppState {
     }
 
     private(set) var service: WatchdogService?
+    private(set) var remoteSyncService: RemoteSyncService?
     private var monitorTask: Task<Void, Never>?
     private var configWatcher: ConfigDirectoryWatcher?
     private var activeTask: Task<Void, Never>?
@@ -100,8 +105,16 @@ final class AppState {
             self.config = svc.configStore.loadConfig()
             self.recipes = svc.configStore.loadRecipes()
             self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            self.remoteSyncService = RemoteSyncService(
+                configStore: svc.configStore,
+                historyStore: svc.historyStore,
+                onRefreshRequested: { [weak self] in
+                    await self?.scanNow(forceDirectories: true, userInitiated: false)
+                }
+            )
             requestNotificationPermissionIfBundled()
             Task { await refreshNotificationStatus() }
+            Task { await refreshRemoteState() }
             startMonitoring()
             configWatcher = ConfigDirectoryWatcher(directory: svc.configStore.paths.configDirectory) { [weak self] in
                 self?.reloadFromDisk()
@@ -278,6 +291,7 @@ final class AppState {
             self.directoryDeltas = result.directoryDeltas.filter { watched.contains($0.id) }
             updateDockIcon()
             reloadHistory()
+            Task { await syncRemoteAfterTick(result: result) }
         } catch {
             self.lastError = error.localizedDescription
         }
@@ -300,6 +314,7 @@ final class AppState {
         }
         updateDockIcon()
         reloadHistory()
+        Task { await syncRemoteLifecycle() }
     }
 
     // Attribution and watch-preset actions live in AttributionPopoverView.swift.
@@ -340,73 +355,14 @@ final class AppState {
             }
             updateDockIcon()
             self.lastError = nil
+            Task { await syncRemoteLifecycle() }
         } catch {
             self.lastError = error.localizedDescription
         }
     }
 
-    // Cleanup config persistence and live reload live in ConfigWatcher.swift.
-
-    func refreshNotificationStatus() async {
-        guard Bundle.main.bundleIdentifier != nil else {
-            notificationAuthStatus = .notDetermined
-            return
-        }
-        notificationAuthStatus = await Self.currentNotificationAuthorizationStatus()
-    }
-
-    private nonisolated static func currentNotificationAuthorizationStatus() async -> UNAuthorizationStatus {
-        await withCheckedContinuation { continuation in
-            UNUserNotificationCenter.current().getNotificationSettings { settings in
-                continuation.resume(returning: settings.authorizationStatus)
-            }
-        }
-    }
-
-    func openNotificationSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    func sendTestAlert() async {
-        guard let service else { return }
-        testAlertStatus = l10n.t("Sending...", "发送中...")
-        if config.localNotificationsEnabled && Bundle.main.bundleIdentifier != nil {
-            await refreshNotificationStatus()
-            if notificationAuthStatus == .notDetermined {
-                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-                await refreshNotificationStatus()
-            }
-            if notificationAuthStatus == .denied {
-                let hasOtherChannels = !config.alertCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || !config.alertWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if !hasOtherChannels {
-                    testAlertStatus = l10n.t(
-                        "Notifications are disabled in System Settings.",
-                        "系统设置中未开启通知权限。"
-                    )
-                    return
-                }
-            }
-        }
-        do {
-            let (_, outcome) = try await service.sendTestAlert(allowedPaths: allowedPaths, localNotifier: Self.makeLocalNotifier())
-            if outcome.delivered {
-                testAlertStatus = l10n.t("Delivered successfully", "发送成功")
-            } else if outcome.errors.isEmpty {
-                testAlertStatus = l10n.t(
-                    "No alert channel enabled (configure Command Hook, Webhook, or Local Notifications)",
-                    "未启用任何告警渠道（请配置命令钩子、Webhook 或本地通知）"
-                )
-            } else {
-                testAlertStatus = l10n.t("Failed: ", "发送失败：") + outcome.errors.joined(separator: "; ")
-            }
-            reloadHistory()
-        } catch {
-            testAlertStatus = l10n.t("Error: ", "错误：") + error.localizedDescription
-        }
-    }
+    // Cleanup config persistence lives in ConfigWatcher.swift.
+    // Notification helpers live in AppLifecycle.swift; remote sync actions live in AppStateRemote.swift.
 
     private(set) var running: CleanupRecipe?
     private(set) var stopping = false
@@ -464,32 +420,6 @@ final class AppState {
             self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         } catch {
             self.lastError = l10n.t("Launch at login failed: ", "设置开机启动失败：") + error.localizedDescription
-        }
-    }
-
-    private func requestNotificationPermissionIfBundled() {
-        guard Bundle.main.bundleIdentifier != nil else { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    }
-
-    private static func makeLocalNotifier() -> (@Sendable (String, String) -> Void)? {
-        if Bundle.main.bundleIdentifier != nil {
-            return { title, body in
-                let content = UNMutableNotificationContent()
-                content.title = title
-                content.body = body
-                content.sound = .default
-                let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-                UNUserNotificationCenter.current().add(req)
-            }
-        }
-        return { title, body in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            let escapedTitle = title.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            let escapedBody = body.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            process.arguments = ["-e", "display notification \"\(escapedBody)\" with title \"\(escapedTitle)\""]
-            try? process.run()
         }
     }
 }

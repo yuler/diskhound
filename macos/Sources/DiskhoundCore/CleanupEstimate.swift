@@ -6,7 +6,7 @@ public enum CleanupEstimate: Equatable, Sendable {
 
     public static func measure(_ recipe: CleanupRecipe) async -> Self {
         // Never execute user commands or infer deletion scope from custom target paths.
-        guard CleanupRecipe.defaultRecipes.contains(recipe), !Task.isCancelled else { return .unknown }
+        guard recipe.isBuiltInDefault, !Task.isCancelled else { return .unknown }
         switch recipe.id {
         case "homebrew-cache":
             let control = CleanupControl()

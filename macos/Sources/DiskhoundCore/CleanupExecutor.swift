@@ -41,6 +41,13 @@ public struct CleanupRunResult: Sendable, Codable {
     public let stderr: String
     public let durationSeconds: Double
 
+    public init(exitCode: Int32, stdout: String, stderr: String, durationSeconds: Double) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.durationSeconds = durationSeconds
+    }
+
     public var succeeded: Bool { exitCode == 0 }
 }
 
