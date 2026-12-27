@@ -107,6 +107,16 @@ jobs:
       - name: Run tests
         run: bun test
 
+  relay-docker:
+    name: Relay Docker image build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build relay Docker image
+        run: docker build -f relay/Dockerfile relay
+
   scripts:
     name: Shell scripts syntax check
     runs-on: ubuntu-latest

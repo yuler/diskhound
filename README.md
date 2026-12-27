@@ -8,10 +8,20 @@ Diskhound monitors free space on macOS, charts changes over time and runs indivi
 diskhound/
 ├── macos/          # SwiftPM package (DiskhoundCore, DiskhoundApp, diskhound CLI)
 │   └── scripts/    # dev.sh, install.sh
+├── shared/         # Multiplatform SwiftPM (DiskhoundSync: E2EE crypto, DTOs, pairing URI)
+├── relay/          # Hono E2EE relay (Cloudflare Workers + D1/DO, Bun/Docker self-host)
+├── ios/            # SwiftUI iOS 17+ companion app, NSE, and WidgetKit (XcodeGen)
 ├── website/        # Static website placeholder (served & built with Bun)
 ├── scripts/        # Repo-wide scripts (menu.sh)
 └── mise.toml       # Toolchain (bun, gum, system swift) and workspace tasks
 ```
+
+## Documentation
+
+- [macOS Guide](docs/experience.md) — permissions, keyboard shortcuts, and CLI behavior
+- [iOS Companion & E2EE Relay Design](docs/ios-remote-design.md) — architecture, cryptography, and protocol
+- [Self-Hosting the Relay](docs/self-hosting-relay.md) — Docker Compose, Bun, Cloudflare Workers, and iOS signing checklist
+- [Releasing Diskhound](docs/releasing.md) — macOS notarization, Sparkle updates, and release recovery
 
 ## Features
 
@@ -49,6 +59,11 @@ mise run menu           # Interactive task picker (gum)
 | `mise run macos:clean`         | Remove `macos/.build` and `macos/dist`                                                                         |
 | `mise run macos:install`       | Build release bundle, install `/Applications/Diskhound.app` + `~/.local/bin/diskhound`, then launch or restart |
 | `mise run macos:cli -- status` | Run the `diskhound` CLI with arguments                                                                         |
+| `mise run shared:test`         | Run `shared/` (`DiskhoundSync`) SwiftPM unit tests                                                             |
+| `mise run relay:dev`           | Start the local Bun E2EE relay server (`http://localhost:8787`)                                                |
+| `mise run relay:test`          | Run `relay/` Bun test suite                                                                                    |
+| `mise run relay:typecheck`     | Typecheck `relay/` TypeScript sources                                                                          |
+| `mise run ios:generate`        | Generate `ios/DiskhoundIOS.xcodeproj` via XcodeGen                                                             |
 | `mise run website:dev`         | Start the website placeholder dev server (`http://localhost:4321`)                                             |
 | `mise run website:build`       | Build the website placeholder into `website/dist`                                                              |
 | `mise run website:clean`       | Remove `website/dist`                                                                                          |
@@ -64,6 +79,9 @@ diskhound history --hours 24      # Terminal sparkline trajectory
 diskhound clean                   # List cleanup recipes with estimated reclaimable space
 diskhound clean --run homebrew-cache
 diskhound test-alert              # Verify your Command Hook / Webhook
+diskhound pair --init             # Create an E2EE Vault and print QR code + pairing URI
+diskhound pair "<uri>"            # Join an existing E2EE Vault from a headless Mac
+diskhound remote status           # Inspect remote relay sync and allowlisted cleanup status
 diskhound config                  # Show config & DB paths
 ```
 

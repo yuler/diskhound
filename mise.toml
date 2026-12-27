@@ -74,6 +74,37 @@ description = "Run the diskhound CLI (pass args after --, e.g. mise run macos:cl
 dir = "macos"
 run = "swift run diskhound"
 
+# ─── Shared (DiskhoundSync) ──────────────────────────────────────────────────
+
+[tasks."shared:test"]
+description = "Run shared DiskhoundSync SwiftPM tests"
+dir = "shared"
+run = "swift test"
+
+# ─── Relay ───────────────────────────────────────────────────────────────────
+
+[tasks."relay:dev"]
+description = "Start the local Bun E2EE relay server (http://localhost:8787)"
+dir = "relay"
+run = "bun run dev"
+
+[tasks."relay:test"]
+description = "Run relay Bun test suite"
+dir = "relay"
+run = "bun test"
+
+[tasks."relay:typecheck"]
+description = "Typecheck relay TypeScript sources"
+dir = "relay"
+run = "bun run typecheck"
+
+# ─── iOS ─────────────────────────────────────────────────────────────────────
+
+[tasks."ios:generate"]
+description = "Generate ios/DiskhoundIOS.xcodeproj via XcodeGen"
+dir = "ios"
+run = "xcodegen generate"
+
 # ─── Website ─────────────────────────────────────────────────────────────────
 
 [tasks."website:dev"]
