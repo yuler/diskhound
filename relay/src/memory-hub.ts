@@ -122,11 +122,16 @@ export class MemoryVaultHub implements RealtimeHub {
     }
 
     if (frame.type === "command.ack") {
-      await store.updateCommandStatus({
+      const updated = await store.updateCommandStatus({
+        vaultId: meta.vaultId,
+        targetDeviceId: meta.deviceId,
         commandId: frame.commandId,
         status: "running",
         now,
       });
+      if (!updated) {
+        return;
+      }
       await this.broadcastToClients(meta.vaultId, {
         type: "command.ack",
         commandId: frame.commandId,
@@ -137,11 +142,16 @@ export class MemoryVaultHub implements RealtimeHub {
     }
 
     if (frame.type === "command.progress") {
-      await store.updateCommandStatus({
+      const updated = await store.updateCommandStatus({
+        vaultId: meta.vaultId,
+        targetDeviceId: meta.deviceId,
         commandId: frame.commandId,
         status: "running",
         now,
       });
+      if (!updated) {
+        return;
+      }
       await this.broadcastToClients(meta.vaultId, {
         type: "command.progress",
         commandId: frame.commandId,
@@ -152,12 +162,17 @@ export class MemoryVaultHub implements RealtimeHub {
     }
 
     if (frame.type === "command.result") {
-      await store.updateCommandStatus({
+      const updated = await store.updateCommandStatus({
+        vaultId: meta.vaultId,
+        targetDeviceId: meta.deviceId,
         commandId: frame.commandId,
         status: frame.status,
         resultBlob: JSON.stringify(frame.envelope),
         now,
       });
+      if (!updated) {
+        return;
+      }
       await this.broadcastToClients(meta.vaultId, {
         type: "command.result",
         commandId: frame.commandId,
