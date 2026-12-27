@@ -27,12 +27,16 @@ jobs:
     name: Archive & Upload iOS (${{ inputs.channel || 'tag' }})
     runs-on: macos-15
     timeout-minutes: 60
-    env:
-      KEYCHAIN_PATH: ${{ runner.temp }}/diskhound-ios-signing.keychain-db
-      ARCHIVE_PATH: ${{ runner.temp }}/DiskhoundIOS.xcarchive
-      EXPORT_PATH: ${{ runner.temp }}/export
-      PROFILES_DIR: ${{ runner.temp }}/profiles
     steps:
+      - name: Set release paths
+        run: |
+          {
+            echo "KEYCHAIN_PATH=${RUNNER_TEMP}/diskhound-ios-signing.keychain-db"
+            echo "ARCHIVE_PATH=${RUNNER_TEMP}/DiskhoundIOS.xcarchive"
+            echo "EXPORT_PATH=${RUNNER_TEMP}/export"
+            echo "PROFILES_DIR=${RUNNER_TEMP}/profiles"
+          } >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
