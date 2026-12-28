@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "hkdf": {
+    "vaultKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "vaultKeyBase64URL": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "vaultId": "3fa6cfd49c30ba953919b74edb12ea23886d2b9183a1eabce4f1d3f935acd1fc",
+    "telemetryKeyHex": "54373dd390d976fdf4377c6ad3f20d6661bc826ab9ba349839737beaf6b7ab02",
+    "commandKeyHex": "146532e7e2405777bd819bc866d93e78eaf2affab3f572a1caa89e0661d2385a",
+    "pushKeyHex": "857efb579279af16f8bdda7834cc6ba01f00f500345d9fca321b37611d77a8a2"
+  },
+  "aesGcm": {
+    "schemaVersion": 1,
+    "deviceId": "host-vector-01",
+    "payloadType": "snapshot",
+    "aad": "3fa6cfd49c30ba953919b74edb12ea23886d2b9183a1eabce4f1d3f935acd1fc|host-vector-01|snapshot|v1",
+    "nonceHex": "000102030405060708090a0b",
+    "nonceBase64URL": "AAECAwQFBgcICQoL",
+    "plaintextUtf8": "{\"alertLevel\":\"ok\",\"hardAvailableBytes\":128000000000}",
+    "ciphertextBase64URL": "h-6ctyOCQyEfZjqIe2236tU6CM2xgGoGcDuO3DwxGpS0dlSS-n2icxdPX2NXLwIYB9iVI5Y",
+    "tagBase64URL": "BqkJW23q2J987zWduMQyfQ"
+  },
+  "ed25519": {
+    "signerDeviceId": "ios-client-vector-01",
+    "signingKeyHex": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+    "signingKeyBase64URL": "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
+    "verifyingKeyHex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    "verifyingKeyBase64URL": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+    "canonicalPayloadUtf8": "{\"action\":\"cleanup.run\",\"commandId\":\"cmd-vector-001\",\"expiresAt\":\"2025-10-10T00:01:00Z\",\"issuedAt\":\"2025-10-10T00:00:00Z\",\"recipeId\":\"xcode-derived-data\",\"targetDeviceId\":\"host-vector-01\"}",
+    "payloadBase64URL": "eyJhY3Rpb24iOiJjbGVhbnVwLnJ1biIsImNvbW1hbmRJZCI6ImNtZC12ZWN0b3ItMDAxIiwiZXhwaXJlc0F0IjoiMjAyNS0xMC0xMFQwMDowMTowMFoiLCJpc3N1ZWRBdCI6IjIwMjUtMTAtMTBUMDA6MDA6MDBaIiwicmVjaXBlSWQiOiJ4Y29kZS1kZXJpdmVkLWRhdGEiLCJ0YXJnZXREZXZpY2VJZCI6Imhvc3QtdmVjdG9yLTAxIn0",
+    "signatureHex": "52d42936b9c312590a9e1ab16a307f60fc6c91a801153dfbc39fb2d849ea4b260d49a216dfea78eee98f165a5b91ab7b0d9d0d674392c79d2474f6001425b509",
+    "signatureBase64URL": "UtQpNrnDElkKnhqxajB_YPxskagBFT37w5-y2EnqSyYNSaIW3-p47umPFlpbkat7DZ0NZ0OSx50kdPYAFCW1CQ"
+  },
+  "pairingUri": {
+    "version": 1,
+    "relayURL": "https://relay.diskhound.yuler.dev",
+    "vaultKeyBase64URL": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "joinToken": "jt_vector_token_2026",
+    "uri": "diskhound://pair?v=1&relay=https://relay.diskhound.yuler.dev&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&t=jt_vector_token_2026"
+  }
+}

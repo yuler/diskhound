@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use clap::{Parser, Subcommand};
 
 use crate::cli_commands;
+use crate::cli_remote;
 use crate::paths::DiskhoundPaths;
 use crate::watchdog::WatchdogService;
 
@@ -78,15 +81,24 @@ pub enum Commands {
         #[command(subcommand)]
         action: Option<DaemonAction>,
     },
-    /// Pair with remote E2EE sync relay (Phase 1B / PR 2)
+    /// Pair with remote E2EE sync relay
     Pair {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        _args: Vec<String>,
+        /// Create a new vault and print a pairing URI + QR code
+        #[arg(long)]
+        init: bool,
+        /// Relay server base URL (used with --init)
+        #[arg(long = "relay-url", alias = "relay")]
+        relay_url: Option<String>,
+        /// Optional friendly host name
+        #[arg(long)]
+        name: Option<String>,
+        /// Pairing URI (`diskhound://pair?...`) to join an existing vault
+        uri: Option<String>,
     },
-    /// Manage remote E2EE sync and paired devices (Phase 1B / PR 2)
+    /// Manage remote E2EE sync and paired devices
     Remote {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        _args: Vec<String>,
+        #[command(subcommand)]
+        action: Option<RemoteAction>,
     },
     /// Print version
     Version,
@@ -133,6 +145,28 @@ pub enum DaemonAction {
     Status,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum RemoteAction {
+    /// Show remote sync configuration and pairing status
+    Status,
+    /// Enable remote sync
+    Enable,
+    /// Disable remote sync
+    Disable,
+    /// Push an encrypted telemetry snapshot and detail bundle now
+    Sync,
+    /// List paired devices in the vault
+    Devices,
+    /// Revoke a paired device by ID
+    Revoke { device_id: String },
+    /// Allow remote execution of a cleanup recipe
+    Allow { recipe_id: String },
+    /// Deny remote execution of a cleanup recipe
+    Deny { recipe_id: String },
+    /// Revoke this host, clear local credentials, and disable remote sync
+    Unpair,
+}
+
 pub fn run() -> i32 {
     let cli = Cli::parse();
 
@@ -143,25 +177,18 @@ pub fn run() -> i32 {
 
     let paths = DiskhoundPaths::resolve();
 
-    match cli.command {
-        Some(Commands::Pair { .. }) | Some(Commands::Remote { .. }) => {
-            eprintln!("Remote E2EE sync (`pair` / `remote`) will be added in Phase 1B (PR 2).");
-            return 1;
-        }
-        Some(Commands::Daemon { action }) => {
-            return match cli_commands::run_daemon(paths, action, cli.json) {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    1
-                }
-            };
-        }
-        _ => {}
+    if let Some(Commands::Daemon { action }) = cli.command {
+        return match cli_commands::run_daemon(paths, action, cli.json) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("error: {e}");
+                1
+            }
+        };
     }
 
     let service = match WatchdogService::open(paths) {
-        Ok(svc) => svc,
+        Ok(svc) => Arc::new(svc),
         Err(e) => {
             eprintln!("error: {e}");
             return 1;
@@ -188,10 +215,14 @@ pub fn run() -> i32 {
         }
         Commands::TestAlert => cli_commands::run_test_alert(&service, cli.json),
         Commands::Config => cli_commands::run_config(&service, cli.json),
-        Commands::Daemon { .. }
-        | Commands::Pair { .. }
-        | Commands::Remote { .. }
-        | Commands::Version => Ok(()),
+        Commands::Pair {
+            init,
+            relay_url,
+            name,
+            uri,
+        } => cli_remote::run_pair(service, init, uri, relay_url, name, cli.json),
+        Commands::Remote { action } => cli_remote::run_remote(service, action, cli.json),
+        Commands::Daemon { .. } | Commands::Version => Ok(()),
     };
 
     match result {

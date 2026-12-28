@@ -16,6 +16,8 @@ use thiserror::Error;
 use crate::alerts::AlertEvaluator;
 use crate::metrics::DiskMetrics;
 use crate::paths::DiskhoundPaths;
+use crate::remote_store::{default_credential_store, RemoteCredentialStore};
+use crate::remote_sync::{RemoteLiveStatus, RemoteSyncService};
 use crate::watchdog::{WatchdogError, WatchdogService, WatchdogTickResult};
 
 #[derive(Debug, Error)]
@@ -36,6 +38,8 @@ pub struct DaemonStatus {
     pub lock_path: String,
     pub socket_path: String,
     pub socket_responsive: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteLiveStatus>,
 }
 
 struct LockGuard {
@@ -100,12 +104,23 @@ pub fn daemon_status(paths: &DiskhoundPaths) -> DaemonStatus {
         false
     };
 
+    let remote = if socket_responsive {
+        send_socket_command(&socket_path, r#"{"cmd":"status"}"#)
+            .ok()
+            .and_then(|line| serde_json::from_str::<Value>(&line).ok())
+            .and_then(|v| v.get("remote").cloned())
+            .and_then(|r| serde_json::from_value::<RemoteLiveStatus>(r).ok())
+    } else {
+        None
+    };
+
     DaemonStatus {
         running,
         pid,
         lock_path: lock_path.to_string_lossy().into_owned(),
         socket_path: socket_path.to_string_lossy().into_owned(),
         socket_responsive,
+        remote,
     }
 }
 
@@ -138,6 +153,8 @@ pub fn run_daemon_with_shutdown(
 
     let _lock = acquire_instance_lock(&paths.daemon_lock())?;
     let service = Arc::new(WatchdogService::open(paths.clone())?);
+    let cred_store: Arc<dyn RemoteCredentialStore> = Arc::from(default_credential_store(&paths));
+    let remote_sync = Arc::new(RemoteSyncService::new(Arc::clone(&service), cred_store));
 
     let sock_path = paths.daemon_sock();
     if sock_path.exists() {
@@ -149,8 +166,19 @@ pub fn run_daemon_with_shutdown(
     let subscribers: Arc<Mutex<Vec<UnixStream>>> = Arc::new(Mutex::new(Vec::new()));
     let reload_requested = Arc::new(AtomicBool::new(false));
 
+    let ws_remote = Arc::clone(&remote_sync);
+    let ws_shutdown = Arc::clone(&shutdown);
+    let ws_subs = Arc::clone(&subscribers);
+    let ws_handle = thread::spawn(move || {
+        let on_event: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(move |val| {
+            broadcast_json(&ws_subs, &val);
+        });
+        ws_remote.run_ws_loop(ws_shutdown, on_event);
+    });
+
     let accept_shutdown = Arc::clone(&shutdown);
     let accept_service = Arc::clone(&service);
+    let accept_remote = Arc::clone(&remote_sync);
     let accept_subs = Arc::clone(&subscribers);
     let accept_reload = Arc::clone(&reload_requested);
     let accept_handle = thread::spawn(move || {
@@ -159,9 +187,10 @@ pub fn run_daemon_with_shutdown(
                 Ok((stream, _)) => {
                     let _ = stream.set_nonblocking(false);
                     let svc = Arc::clone(&accept_service);
+                    let rem = Arc::clone(&accept_remote);
                     let subs = Arc::clone(&accept_subs);
                     let rel = Arc::clone(&accept_reload);
-                    thread::spawn(move || handle_client(stream, svc, subs, rel));
+                    thread::spawn(move || handle_client(stream, svc, rem, subs, rel));
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(100));
@@ -176,6 +205,7 @@ pub fn run_daemon_with_shutdown(
 
     if let Ok(tick) = service.perform_tick(false, true) {
         broadcast_tick(&subscribers, &tick);
+        push_remote_tick(&remote_sync, &tick);
     }
     let mut last_tick = Instant::now();
 
@@ -199,19 +229,35 @@ pub fn run_daemon_with_shutdown(
         if last_tick.elapsed() >= interval {
             if let Ok(tick) = service.perform_tick(false, true) {
                 broadcast_tick(&subscribers, &tick);
+                push_remote_tick(&remote_sync, &tick);
             }
             last_tick = Instant::now();
         }
     }
 
     let _ = accept_handle.join();
+    let _ = ws_handle.join();
     let _ = fs::remove_file(&sock_path);
     Ok(())
+}
+
+fn push_remote_tick(remote_sync: &RemoteSyncService, tick: &WatchdogTickResult) {
+    let _ = remote_sync.upload_heartbeat(
+        &tick.snapshot,
+        tick.level,
+        &tick.directory_deltas,
+        false,
+        false,
+    );
+    if let Some(spike) = &tick.spike_event {
+        let _ = remote_sync.publish_event(spike, None, None, "active");
+    }
 }
 
 fn handle_client(
     mut stream: UnixStream,
     service: Arc<WatchdogService>,
+    remote_sync: Arc<RemoteSyncService>,
     subscribers: Arc<Mutex<Vec<UnixStream>>>,
     reload_requested: Arc<AtomicBool>,
 ) {
@@ -251,7 +297,7 @@ fn handle_client(
         let resp = match serde_json::from_str::<Value>(trimmed) {
             Ok(val) => match val.get("cmd").and_then(|v| v.as_str()) {
                 Some("ping") => json!({ "ok": true, "event": "pong", "pid": std::process::id() }),
-                Some("status") => build_status_json(&service),
+                Some("status") => build_status_json(&service, &remote_sync),
                 Some("scan") => match service.perform_tick(true, true) {
                     Ok(tick) => {
                         let resp = json!({
@@ -286,6 +332,7 @@ fn handle_client(
         }
         if let Some(tick) = scan_tick.as_ref() {
             broadcast_tick(&subscribers, tick);
+            push_remote_tick(&remote_sync, tick);
         }
     }
 }
@@ -296,7 +343,7 @@ fn subscribe(subscribers: &Arc<Mutex<Vec<UnixStream>>>, stream: &UnixStream) {
     }
 }
 
-fn build_status_json(service: &WatchdogService) -> Value {
+fn build_status_json(service: &WatchdogService, remote_sync: &RemoteSyncService) -> Value {
     let config = service.config_store.load_config();
     match DiskMetrics::sample(&config.volume_path, false) {
         Ok(snap) => {
@@ -313,6 +360,7 @@ fn build_status_json(service: &WatchdogService) -> Value {
                 "warningGB": config.warning_gb,
                 "criticalGB": config.critical_gb,
                 "watchedDirectories": deltas,
+                "remote": remote_sync.live_status(),
             })
         }
         Err(e) => json!({ "ok": false, "error": e.to_string() }),

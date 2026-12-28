@@ -333,6 +333,22 @@ pub fn run_daemon(
             println!("Lock file    : {}", st.lock_path);
             println!("Socket       : {}", st.socket_path);
             println!("Socket Ready : {}", st.socket_responsive);
+            if let Some(remote) = &st.remote {
+                println!(
+                    "Remote Relay : {}",
+                    if remote.connected {
+                        "connected"
+                    } else {
+                        "disconnected"
+                    }
+                );
+                if let Some(dev_id) = &remote.device_id {
+                    println!("Device ID    : {dev_id}");
+                }
+                if let Some(err) = &remote.last_error {
+                    println!("Remote Error : {err}");
+                }
+            }
             Ok(())
         }
     }
