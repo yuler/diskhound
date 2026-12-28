@@ -206,4 +206,15 @@ impl CleanupRecipe {
                 && b.risk == self.risk
         })
     }
+
+    pub fn effective_allow_remote(&self, is_custom: bool) -> bool {
+        if let Some(allow) = self.allow_remote {
+            return allow;
+        }
+        !is_custom && self.risk == CleanupRisk::Safe
+    }
+
+    pub fn can_pin_quick_action(&self, is_custom: bool) -> bool {
+        !is_custom && self.risk == CleanupRisk::Safe
+    }
 }

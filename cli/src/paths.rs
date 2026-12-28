@@ -65,6 +65,13 @@ impl DiskhoundPaths {
         self.runtime_dir.join("daemon.sock")
     }
 
+    pub fn credentials_file(&self) -> PathBuf {
+        if let Some(custom) = env_path("DISKHOUND_CREDENTIALS_FILE") {
+            return custom;
+        }
+        self.config_dir.join("remote.credentials.json")
+    }
+
     pub fn ensure_directories_exist(&self) -> io::Result<()> {
         fs::create_dir_all(&self.config_dir)?;
         fs::create_dir_all(&self.data_dir)?;
