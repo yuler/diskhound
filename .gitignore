@@ -5,6 +5,9 @@
 *.xcworkspace
 dist/
 
+# Rust / CLI
+/cli/target/
+
 # Website / Bun
 node_modules/
 
