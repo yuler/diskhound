@@ -6,9 +6,21 @@ MACOS_DIR="${ROOT_DIR}/macos"
 BUILD_DIR="${1:?build products required}"
 APP_BUNDLE="${2:?destination required}"
 MODE="${3:-}"
+CLI_BIN="${4:-}"
 
 APP_BIN="$BUILD_DIR/DiskhoundApp"
-CLI_BIN="$BUILD_DIR/diskhound"
+if [[ -z "${CLI_BIN}" ]]; then
+  if [[ -x "$BUILD_DIR/diskhound" ]]; then
+    CLI_BIN="$BUILD_DIR/diskhound"
+  elif [[ -x "${ROOT_DIR}/cli/target/release/diskhound" ]]; then
+    CLI_BIN="${ROOT_DIR}/cli/target/release/diskhound"
+  elif [[ -x "${ROOT_DIR}/cli/target/debug/diskhound" ]]; then
+    CLI_BIN="${ROOT_DIR}/cli/target/debug/diskhound"
+  else
+    echo "Expected diskhound CLI binary not found (pass path as arg 4 or build cli/ first)" >&2
+    exit 1
+  fi
+fi
 
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 cp -f "${APP_BIN}" "${APP_BUNDLE}/Contents/MacOS/DiskhoundApp"

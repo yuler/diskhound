@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "cli/**"
       - "macos/**"
       - "scripts/release/**"
       - "scripts/macos-bundle.sh"
@@ -40,10 +41,19 @@ jobs:
         if: steps.plan.outputs.version != ''
         working-directory: macos
         run: |
-          printf 'let diskhoundBuildVersion = "%s"\n' "${{ steps.plan.outputs.version }}" > Sources/diskhound/BuildVersion.swift
           swift build -c release --arch arm64 --arch x86_64
+          PRODUCTS="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          DISKHOUND_BUILD_VERSION="${{ steps.plan.outputs.version }}" \
+            cargo build --release --manifest-path ../cli/Cargo.toml \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
+          lipo -create \
+            ../cli/target/aarch64-apple-darwin/release/diskhound \
+            ../cli/target/x86_64-apple-darwin/release/diskhound \
+            -output "$PRODUCTS/diskhound"
+          chmod +x "$PRODUCTS/diskhound"
           {
-            echo "PRODUCTS=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+            echo "PRODUCTS=$PRODUCTS"
             echo "VERSION=${{ steps.plan.outputs.version }}"
             echo "BUILD_NUMBER=${{ steps.plan.outputs.build }}"
           } >> "$GITHUB_ENV"

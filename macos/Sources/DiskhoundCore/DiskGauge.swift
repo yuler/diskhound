@@ -86,7 +86,7 @@ public struct DiskGaugeState: Sendable, Equatable {
         let avail = min(totalGB, max(0.0, hardAvailableGB))
         let crit = max(0.0, criticalGB.isFinite ? criticalGB : 0.0)
         let warn = max(crit, warningGB.isFinite ? warningGB : crit)
-        let level = AlertEvaluator.classify(hardAvailableGB: avail, warningGB: warn, criticalGB: crit)
+        let level = DiskAlertLevel.classify(hardAvailableGB: avail, warningGB: warn, criticalGB: crit)
 
         let progress: Double
         if avail > warn {

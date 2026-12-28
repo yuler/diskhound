@@ -289,6 +289,26 @@ pub fn run_remote(
             println!("Unpaired host from remote vault and disabled remote sync.");
             Ok(())
         }
+
+        RemoteAction::PairUri => {
+            let (_, pairing_uri) = remote.mint_pairing_uri().map_err(|e| e.to_string())?;
+            if json {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct PairURIResp {
+                    #[serde(rename = "pairingURI")]
+                    pairing_uri: String,
+                }
+                return print_json(&PairURIResp { pairing_uri });
+            }
+            println!("Pairing URI (valid for 10 minutes, single-use):");
+            println!("  {pairing_uri}");
+            if let Ok(qr) = render_qr_unicode(&pairing_uri) {
+                println!();
+                print!("{qr}");
+            }
+            Ok(())
+        }
     }
 }
 

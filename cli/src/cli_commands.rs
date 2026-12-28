@@ -315,13 +315,14 @@ pub fn run_daemon(
     paths: DiskhoundPaths,
     action: Option<DaemonAction>,
     json: bool,
-) -> Result<(), String> {
+) -> Result<(), daemon::DaemonError> {
     match action.unwrap_or(DaemonAction::Run) {
-        DaemonAction::Run => daemon::run_daemon(paths).map_err(|e| e.to_string()),
+        DaemonAction::Run => daemon::run_daemon(paths),
         DaemonAction::Status => {
             let st = daemon::daemon_status(&paths);
             if json {
-                return print_json(&st);
+                return print_json(&st)
+                    .map_err(|e| daemon::DaemonError::Io(std::io::Error::other(e)));
             }
             println!(
                 "Daemon       : {}",

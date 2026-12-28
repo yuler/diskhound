@@ -26,7 +26,9 @@ Guidelines for coding agents for this repo
 
 ## Repository Layout & Common Commands
 
-- `macos/` — SwiftPM package (`DiskhoundCore`, `DiskhoundApp`, `diskhound` CLI)
+- `cli/` — Rust cross-platform core engine, CLI, and background daemon (`diskhound`)
+- `macos/` — Thin SwiftUI macOS menu bar & dashboard shell (`DiskhoundCore` bridge/DTOs + `DiskhoundApp`)
+- `shared/` — Shared Swift E2EE sync library (`DiskhoundSync`, used by `ios/`)
 - `website/` — Vite + React static website (`bun`)
 - `scripts/` — All build, install, asset sync, menu, and release scripts (`scripts/lib/ui.sh` provides shared `gum` UI helpers)
 - `design/` — Source brand/icon assets (`mise run assets:sync`)

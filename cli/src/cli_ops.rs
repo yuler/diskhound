@@ -1,3 +1,4 @@
+use std::io::{self, Read};
 use std::path::Path;
 
 use chrono::{Duration, Local, Utc};
@@ -231,8 +232,31 @@ pub fn run_clean(
     service: &WatchdogService,
     run_id: Option<&str>,
     dry_run_id: Option<&str>,
+    save_json: bool,
     json: bool,
 ) -> Result<(), String> {
+    if save_json {
+        let mut raw = String::new();
+        io::stdin()
+            .read_to_string(&mut raw)
+            .map_err(|e| format!("failed to read stdin: {e}"))?;
+        let parsed: Vec<crate::config::CleanupRecipe> =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid cleanup JSON: {e}"))?;
+        service
+            .config_store
+            .save_recipes(&parsed)
+            .map_err(|e| e.to_string())?;
+        if json {
+            return print_json(&parsed);
+        }
+        println!(
+            "Saved {} cleanup recipe(s) to {}.",
+            parsed.len(),
+            service.config_store.paths.cleanup_file().display()
+        );
+        return Ok(());
+    }
+
     let recipes = service.config_store.load_recipes();
 
     if let Some(id) = run_id {
@@ -359,8 +383,20 @@ pub fn run_test_alert(service: &WatchdogService, json: bool) -> Result<(), Strin
     Ok(())
 }
 
-pub fn run_config(service: &WatchdogService, json: bool) -> Result<(), String> {
+pub fn run_config(service: &WatchdogService, set_json: bool, json: bool) -> Result<(), String> {
     let paths = &service.config_store.paths;
+    if set_json {
+        let mut raw = String::new();
+        io::stdin()
+            .read_to_string(&mut raw)
+            .map_err(|e| format!("failed to read stdin: {e}"))?;
+        let parsed: crate::config::DiskhoundConfig =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid config JSON: {e}"))?;
+        service
+            .config_store
+            .save_config(&parsed)
+            .map_err(|e| e.to_string())?;
+    }
     let cfg = service.config_store.load_config();
     if json {
         #[derive(Serialize)]

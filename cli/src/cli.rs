@@ -71,11 +71,18 @@ pub enum Commands {
         run_id: Option<String>,
         #[arg(long = "dry-run")]
         dry_run_id: Option<String>,
+        /// Replace cleanup.toml from a JSON array of CleanupRecipe on stdin
+        #[arg(long = "save-json")]
+        save_json: bool,
     },
     /// Send a test alert through configured hook/webhook
     TestAlert,
     /// Show paths and active settings
-    Config,
+    Config {
+        /// Save config.toml from a JSON DiskhoundConfig object on stdin
+        #[arg(long = "set-json")]
+        set_json: bool,
+    },
     /// Run or inspect the background watchdog daemon
     Daemon {
         #[command(subcommand)]
@@ -165,6 +172,9 @@ pub enum RemoteAction {
     Deny { recipe_id: String },
     /// Revoke this host, clear local credentials, and disable remote sync
     Unpair,
+    /// Mint a fresh pairing URI for an already-paired vault
+    #[command(name = "pair-uri")]
+    PairUri,
 }
 
 pub fn run() -> i32 {
@@ -180,6 +190,12 @@ pub fn run() -> i32 {
     if let Some(Commands::Daemon { action }) = cli.command {
         return match cli_commands::run_daemon(paths, action, cli.json) {
             Ok(()) => 0,
+            Err(crate::daemon::DaemonError::AlreadyRunning { pid, lock_path }) => {
+                eprintln!(
+                    "error: another diskhound daemon is already running (pid {pid}, lock {lock_path})"
+                );
+                2
+            }
             Err(e) => {
                 eprintln!("error: {e}");
                 1
@@ -210,11 +226,19 @@ pub fn run() -> i32 {
             hours,
             limit,
         } => cli_commands::run_logs(&service, event_type.as_deref(), hours, limit, cli.json),
-        Commands::Clean { run_id, dry_run_id } => {
-            cli_commands::run_clean(&service, run_id.as_deref(), dry_run_id.as_deref(), cli.json)
-        }
+        Commands::Clean {
+            run_id,
+            dry_run_id,
+            save_json,
+        } => cli_commands::run_clean(
+            &service,
+            run_id.as_deref(),
+            dry_run_id.as_deref(),
+            save_json,
+            cli.json,
+        ),
         Commands::TestAlert => cli_commands::run_test_alert(&service, cli.json),
-        Commands::Config => cli_commands::run_config(&service, cli.json),
+        Commands::Config { set_json } => cli_commands::run_config(&service, set_json, cli.json),
         Commands::Pair {
             init,
             relay_url,

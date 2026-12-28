@@ -51,12 +51,12 @@ description = "Build debug Diskhound Dev.app in macos/.build/ and launch it"
 run = "./scripts/macos-dev.sh"
 
 [tasks."macos:build"]
-description = "Build macOS app and CLI (release)"
+description = "Build macOS SwiftUI app (release)"
 dir = "macos"
 run = "swift build -c release"
 
 [tasks."macos:build:debug"]
-description = "Build macOS app and CLI (debug)"
+description = "Build macOS SwiftUI app (debug)"
 dir = "macos"
 run = "swift build"
 
@@ -79,9 +79,9 @@ description = "Download latest signed Diskhound.app from GitHub Releases and ins
 run = "./scripts/macos-install-prod.sh"
 
 [tasks."macos:cli"]
-description = "Run the diskhound CLI (pass args after --, e.g. mise run macos:cli -- status)"
-dir = "macos"
-run = "swift run diskhound"
+description = "Run the Rust diskhound CLI (pass args after --, e.g. mise run macos:cli -- status)"
+dir = "cli"
+run = "cargo run --"
 
 # ─── CLI ─────────────────────────────────────────────────────────────────────
 

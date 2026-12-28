@@ -88,7 +88,7 @@ struct AttributionPopoverView: View {
 
     @ViewBuilder
     private func attributionSummary(_ report: AttributionReport, t: ThemeTokens, l: L10n) -> some View {
-        let watchedCanon = Set(appState.config.watchedDirectories.map { ConfigStore.canonicalWatchPath($0.path) })
+        let watchedCanon = Set(appState.config.watchedDirectories.map { DiskhoundPaths.canonicalWatchPath($0.path) })
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 Text("\(l.t("VM Swap", "虚拟内存 Swap")): \(appState.formatHuman(report.vmSwapUsedBytes)) / \(appState.formatHuman(report.vmSwapTotalBytes))")
@@ -107,7 +107,7 @@ struct AttributionPopoverView: View {
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         ForEach(report.topBuckets.prefix(8)) { bucket in
-                            let isWatched = watchedCanon.contains(ConfigStore.canonicalWatchPath(bucket.path))
+                            let isWatched = watchedCanon.contains(DiskhoundPaths.canonicalWatchPath(bucket.path))
                             HStack(spacing: 6) {
                                 Text(bucket.path)
                                     .font(.system(size: 11, design: .monospaced))
@@ -146,55 +146,53 @@ struct AttributionPopoverView: View {
 
 extension AppState {
     func runDiagnose() async {
-        guard let service, !isDiagnosing else { return }
+        guard !isDiagnosing else { return }
         isDiagnosing = true
         defer { isDiagnosing = false }
-        let hours = selectedRange.hours
-        let extraRoots = Array(allowedPaths)
-        let volumePath = config.volumePath
-        let snap = snapshot
-        let report = await Task.detached(priority: .userInitiated) {
-            AttributionScanner.diagnose(
-                hours: hours,
-                scope: .safe,
-                extraRoots: extraRoots,
-                historyStore: service.historyStore,
-                snapshot: snap,
-                volumePath: volumePath
-            )
-        }.value
-        self.attributionReport = report
-    }
-
-    func applyPreset(_ id: String) {
-        guard let service else { return }
+        let hours = String(format: "%.1f", selectedRange.hours)
         do {
-            if let result = try service.configStore.applyWatchPreset(id: id) {
-                for entry in result.added {
-                    access.allow(entry.path)
-                }
-                self.config = result.config
-                if !result.added.isEmpty {
-                    directoryDeltas = service.currentDeltas(for: result.config.watchedDirectories)
-                    Task { await scanNow() }
-                }
-            }
+            let report = try await cli.runJSON(
+                ["diagnose", "--hours", hours, "--scope", "safe", "--json"],
+                as: AttributionReport.self
+            )
+            self.attributionReport = report
         } catch {
             self.lastError = error.localizedDescription
         }
     }
 
+    func applyPreset(_ id: String) {
+        Task {
+            do {
+                let resp = try await cli.runJSON(
+                    ["watch", "presets", "apply", id, "--json"],
+                    as: WatchPresetApplyResponse.self
+                )
+                for entry in resp.added {
+                    access.allow(entry.path)
+                }
+                await reloadFromDisk()
+                await notifyDaemonReload()
+                if !resp.added.isEmpty {
+                    await scanNow()
+                }
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
     func isPresetApplied(_ preset: WatchPreset) -> Bool {
-        let existing = Set(config.watchedDirectories.map { ConfigStore.canonicalWatchPath($0.path) })
-        return preset.entries.allSatisfy { existing.contains(ConfigStore.canonicalWatchPath($0.path)) }
+        let existing = Set(config.watchedDirectories.map { DiskhoundPaths.canonicalWatchPath($0.path) })
+        return preset.entries.allSatisfy { existing.contains(DiskhoundPaths.canonicalWatchPath($0.path)) }
     }
 
     func watchBucketPath(_ path: String) {
         let label = URL(fileURLWithPath: DiskhoundPaths.expandTilde(path)).lastPathComponent
         let entry = WatchedDirectory(label: label, path: path)
         var next = config
-        let canon = ConfigStore.canonicalWatchPath(path)
-        guard !next.watchedDirectories.contains(where: { ConfigStore.canonicalWatchPath($0.path) == canon }) else { return }
+        let canon = DiskhoundPaths.canonicalWatchPath(path)
+        guard !next.watchedDirectories.contains(where: { DiskhoundPaths.canonicalWatchPath($0.path) == canon }) else { return }
         next.watchedDirectories.append(entry)
         access.allow(entry.path)
         saveConfig(next)

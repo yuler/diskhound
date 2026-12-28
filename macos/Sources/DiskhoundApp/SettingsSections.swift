@@ -46,7 +46,7 @@ extension SettingsView {
             }
             HStack(spacing: 6) {
                 Text(l.t("Presets:", "预设组:")).font(.system(size: 11)).foregroundStyle(t.dim)
-                ForEach(WatchPreset.all) { preset in
+                ForEach(appState.watchPresets) { preset in
                     let applied = appState.isPresetApplied(preset)
                     Button {
                         appState.applyPreset(preset.id)
@@ -148,8 +148,10 @@ extension SettingsView {
                         .buttonStyle(.plain)
                 }
             }
-            Button(l.t("Reload from disk", "从磁盘重新加载")) { appState.reloadFromDisk() }
-                .buttonStyle(VercelButtonStyle())
+            Button(l.t("Reload from disk", "从磁盘重新加载")) {
+                Task { await appState.reloadFromDisk() }
+            }
+            .buttonStyle(VercelButtonStyle())
             CLIInstaller(l: l)
         }
     }

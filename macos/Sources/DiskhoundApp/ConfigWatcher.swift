@@ -55,54 +55,69 @@ final class ConfigDirectoryWatcher {
 
 extension AppState {
     var cleanupFileURL: URL {
-        service?.configStore.paths.cleanupFile ?? DiskhoundPaths.default.cleanupFile
+        paths.cleanupFile
     }
 
     func openCleanupConfigFile() {
-        try? service?.configStore.ensureDefaultsExist()
-        NSWorkspace.shared.open(cleanupFileURL)
-    }
-
-    func revealCleanupConfigInFinder() {
-        try? service?.configStore.ensureDefaultsExist()
-        NSWorkspace.shared.activateFileViewerSelecting([cleanupFileURL])
-    }
-
-    func reloadRecipesFromDisk() {
-        guard let service else { return }
-        let latest = service.configStore.loadRecipes()
-        if latest != recipes {
-            recipes = latest
+        Task {
+            _ = try? await cli.run(["config", "--json"])
+            NSWorkspace.shared.open(cleanupFileURL)
         }
     }
 
+    func revealCleanupConfigInFinder() {
+        Task {
+            _ = try? await cli.run(["config", "--json"])
+            NSWorkspace.shared.activateFileViewerSelecting([cleanupFileURL])
+        }
+    }
+
+    func reloadRecipesFromDisk() async {
+        guard let items = try? await cli.runJSON(["clean", "--json"], as: [CleanupItemResponse].self) else {
+            return
+        }
+        let latest = items.map(\.recipe)
+        if latest != recipes {
+            recipes = latest
+        }
+        var nextEstimates: [String: CleanupEstimate] = [:]
+        for item in items {
+            nextEstimates[item.recipe.id] = CleanupEstimate(
+                recipe: item.recipe,
+                estimatedBytes: item.estimatedBytes
+            )
+        }
+        cleanupEstimates = nextEstimates
+    }
+
     func saveRecipe(_ recipe: CleanupRecipe) {
-        guard let service else { return }
         var updated = recipes
         if let idx = updated.firstIndex(where: { $0.id == recipe.id }) {
             updated[idx] = recipe
         } else {
             updated.append(recipe)
         }
-        do {
-            try service.configStore.saveRecipes(updated)
-            self.recipes = updated
-            self.lastError = nil
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        persistRecipes(updated)
     }
 
     func deleteRecipe(id: String) {
-        guard let service else { return }
         var updated = recipes
         updated.removeAll { $0.id == id }
-        do {
-            try service.configStore.saveRecipes(updated)
-            self.recipes = updated
-            self.lastError = nil
-        } catch {
-            self.lastError = error.localizedDescription
+        persistRecipes(updated)
+    }
+
+    private func persistRecipes(_ updated: [CleanupRecipe]) {
+        self.recipes = updated
+        Task {
+            do {
+                let data = try CLIJSONCoding.makeEncoder().encode(updated)
+                _ = try await cli.run(["clean", "--save-json", "--json"], stdin: data)
+                self.lastError = nil
+                await reloadRecipesFromDisk()
+                await notifyDaemonReload()
+            } catch {
+                self.lastError = error.localizedDescription
+            }
         }
     }
 }

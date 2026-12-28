@@ -78,7 +78,6 @@ extension AppState {
     }
 
     func sendTestAlert() async {
-        guard let service else { return }
         testAlertStatus = l10n.t("Sending...", "发送中...")
         if config.localNotificationsEnabled && Bundle.main.bundleIdentifier != nil {
             await refreshNotificationStatus()
@@ -99,18 +98,23 @@ extension AppState {
             }
         }
         do {
-            let (_, outcome) = try await service.sendTestAlert(allowedPaths: allowedPaths, localNotifier: Self.makeLocalNotifier())
-            if outcome.delivered {
+            let resp = try await cli.runJSON(["test-alert", "--json"], as: TestAlertResponse.self)
+            var delivered = resp.delivered
+            if config.localNotificationsEnabled {
+                Self.makeLocalNotifier()?(resp.payload.title, resp.payload.body)
+                delivered = true
+            }
+            if delivered && resp.errors.isEmpty {
                 testAlertStatus = l10n.t("Delivered successfully", "发送成功")
-            } else if outcome.errors.isEmpty {
+            } else if resp.errors.isEmpty {
                 testAlertStatus = l10n.t(
                     "No alert channel enabled (configure Command Hook, Webhook, or Local Notifications)",
                     "未启用任何告警渠道（请配置命令钩子、Webhook 或本地通知）"
                 )
             } else {
-                testAlertStatus = l10n.t("Failed: ", "发送失败：") + outcome.errors.joined(separator: "; ")
+                testAlertStatus = l10n.t("Failed: ", "发送失败：") + resp.errors.joined(separator: "; ")
             }
-            reloadHistory()
+            await reloadHistory()
         } catch {
             testAlertStatus = l10n.t("Error: ", "错误：") + error.localizedDescription
         }
