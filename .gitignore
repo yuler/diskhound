@@ -12,7 +12,8 @@ node_modules/
 .DS_Store
 
 # Local signing credentials & overrides
-/.env
+.env
+.env.local
 mise.toml.local
 
 # Git worktrees

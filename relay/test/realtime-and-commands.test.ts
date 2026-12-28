@@ -254,7 +254,7 @@ describe("realtime WebSocket presence, command dispatch, cancel, and offline 409
   });
 
   test("isolates events and command status updates across vaults", async () => {
-    const relay = startBunServer({ port: 0, offlineSweepIntervalMs: 0 });
+    const relay = startBunServer({ port: 0, dbPath: ":memory:", offlineSweepIntervalMs: 0 });
     try {
 
     const vaultA = "3333333333333333333333333333333333333333333333333333333333333333";
