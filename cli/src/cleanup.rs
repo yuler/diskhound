@@ -1,9 +1,13 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
+use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
-use std::time::Instant;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +50,14 @@ pub struct CleanupRunResult {
 impl CleanupRunResult {
     pub fn succeeded(&self) -> bool {
         self.exit_code == 0
+    }
+}
+
+fn terminate_process_group(pid: i32) {
+    if pid > 0 {
+        unsafe {
+            libc::kill(-pid, libc::SIGTERM);
+        }
     }
 }
 
@@ -106,6 +118,16 @@ impl CleanupExecutor {
     }
 
     pub fn run(recipe: &CleanupRecipe) -> CleanupRunResult {
+        Self::run_cancellable(recipe, &AtomicBool::new(false), &AtomicI32::new(0))
+    }
+
+    /// Runs a cleanup recipe and stops its process group when canceled is set.
+    /// child_pid holds the shell pid while it is running so another thread can signal it.
+    pub fn run_cancellable(
+        recipe: &CleanupRecipe,
+        canceled: &AtomicBool,
+        child_pid: &AtomicI32,
+    ) -> CleanupRunResult {
         let start = Instant::now();
         let home = real_home_dir();
         let existing_path = env::var("PATH").unwrap_or_default();
@@ -119,16 +141,90 @@ impl CleanupExecutor {
         cmd.env("HOME", &home);
         cmd.env("PATH", path_env);
 
-        match cmd.output() {
-            Ok(out) => CleanupRunResult {
-                exit_code: out.status.code().unwrap_or(-1),
-                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        cmd.process_group(0);
+        cmd.stdout(Stdio::piped());
+        cmd.stderr(Stdio::piped());
+
+        if canceled.load(Ordering::SeqCst) {
+            return CleanupRunResult {
+                exit_code: -1,
+                stdout: String::new(),
+                stderr: "canceled".to_string(),
+                duration_seconds: start.elapsed().as_secs_f64(),
+            };
+        }
+
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                return CleanupRunResult {
+                    exit_code: -1,
+                    stdout: String::new(),
+                    stderr: err.to_string(),
+                    duration_seconds: start.elapsed().as_secs_f64(),
+                };
+            }
+        };
+
+        let pid = child.id() as i32;
+        child_pid.store(pid, Ordering::SeqCst);
+        if canceled.load(Ordering::SeqCst) {
+            terminate_process_group(pid);
+        }
+
+        let mut stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
+        let out_reader = thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(pipe) = stdout.as_mut() {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let err_reader = thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(pipe) = stderr.as_mut() {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+
+        let mut sent_kill = false;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) => {
+                    if canceled.load(Ordering::SeqCst) {
+                        terminate_process_group(pid);
+                        if !sent_kill {
+                            thread::sleep(Duration::from_millis(200));
+                            if child.try_wait().ok().flatten().is_none() {
+                                unsafe {
+                                    libc::kill(-pid, libc::SIGKILL);
+                                }
+                            }
+                            sent_kill = true;
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(err) => break Err(err),
+            }
+        };
+        child_pid.store(0, Ordering::SeqCst);
+
+        let stdout_bytes = out_reader.join().unwrap_or_default();
+        let stderr_bytes = err_reader.join().unwrap_or_default();
+        match status {
+            Ok(status) => CleanupRunResult {
+                exit_code: status.code().unwrap_or(-1),
+                stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+                stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
                 duration_seconds: start.elapsed().as_secs_f64(),
             },
             Err(err) => CleanupRunResult {
                 exit_code: -1,
-                stdout: String::new(),
+                stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
                 stderr: err.to_string(),
                 duration_seconds: start.elapsed().as_secs_f64(),
             },
@@ -148,6 +244,7 @@ impl CleanupExecutor {
 mod tests {
     use super::*;
     use crate::config::CleanupRisk;
+    use std::sync::Arc;
 
     #[test]
     fn executes_cleanup_command_and_captures_output() {
@@ -162,5 +259,37 @@ mod tests {
         let res = CleanupExecutor::run(&recipe);
         assert!(res.succeeded());
         assert_eq!(res.stdout.trim(), "hello-diskhound");
+    }
+
+    #[test]
+    fn cancels_running_cleanup_process_group() {
+        let recipe = CleanupRecipe::new(
+            "test-sleep",
+            "Sleep",
+            "Sleep long enough to cancel",
+            "sleep 30",
+            vec![],
+            CleanupRisk::Safe,
+        );
+        let canceled = Arc::new(AtomicBool::new(false));
+        let child_pid = Arc::new(AtomicI32::new(0));
+        let flag = Arc::clone(&canceled);
+        let pid = Arc::clone(&child_pid);
+        let waiter = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+            let running = pid.load(Ordering::SeqCst);
+            if running > 0 {
+                unsafe {
+                    libc::kill(-running, libc::SIGTERM);
+                }
+            }
+        });
+        let started = Instant::now();
+        let res = CleanupExecutor::run_cancellable(&recipe, &canceled, &child_pid);
+        waiter.join().unwrap();
+        assert!(canceled.load(Ordering::SeqCst));
+        assert!(!res.succeeded());
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

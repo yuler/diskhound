@@ -310,6 +310,12 @@ fn cli_remote_json_smoke_tests() {
     assert_eq!(val["paired"], false);
 
     // 2. `diskhound remote allow/deny <recipe> --json`
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::write(
+        cfg_dir.join("cleanup.toml"),
+        "[[cleanups]]\nid = \"docker-prune\"\nname = \"Prune Unused Docker Data\"\ndescription = \"Remove unused Docker data.\"\ncommand = \"docker system prune -af\"\ntarget_paths = []\nrisk = \"moderate\"\n",
+    )
+    .unwrap();
     let allow_out = run_cli(&["remote", "allow", "docker-prune", "--json"]);
     assert!(allow_out.status.success());
     let allow_val: serde_json::Value = serde_json::from_slice(&allow_out.stdout).unwrap();
