@@ -447,6 +447,14 @@ final class AppState {
         running = recipe
         Task {
             let l = l10n
+            await reloadRecipesFromDisk()
+            guard recipes.contains(recipe) else {
+                lastError = l.t("Recipe changed. Check it again.", "方案已更改，请重新检查。")
+                running = nil
+                stopping = false
+                activeCleanupHandle = nil
+                return
+            }
             do {
                 let resp = try await cli.runJSON(
                     ["clean", "--run", recipe.id, "--json"],

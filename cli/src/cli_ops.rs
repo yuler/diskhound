@@ -264,7 +264,19 @@ pub fn run_clean(
             .iter()
             .find(|r| r.id == id)
             .ok_or_else(|| format!("Recipe not found: {id}"))?;
-        let res = CleanupExecutor::run(recipe);
+        // Stop the recipe's process group if this CLI process is terminated,
+        // for example when the macOS app stops a cleanup it launched.
+        let canceled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let child_pid = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(0));
+        let _ = signal_hook::flag::register(
+            signal_hook::consts::SIGTERM,
+            std::sync::Arc::clone(&canceled),
+        );
+        let _ = signal_hook::flag::register(
+            signal_hook::consts::SIGINT,
+            std::sync::Arc::clone(&canceled),
+        );
+        let res = CleanupExecutor::run_cancellable(recipe, &canceled, &child_pid);
         service.record_cleanup_event(recipe, &res);
         if json {
             #[derive(Serialize)]
