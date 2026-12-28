@@ -32,9 +32,14 @@ jobs:
           (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'testflight'))
         )
       )
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
+      - name: Check Xcode and iOS SDK
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep iphoneos || true
+
       - name: Set build paths
         run: |
           {
