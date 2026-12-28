@@ -1,5 +1,5 @@
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration as StdDuration, Instant};
@@ -25,12 +25,22 @@ impl RemoteSyncService {
         if let Some(active) = guard.as_ref() {
             if active.command_id == command_id {
                 active.canceled.store(true, Ordering::SeqCst);
+                let pid = active.child_pid.load(Ordering::SeqCst);
+                if pid > 0 {
+                    unsafe {
+                        libc::kill(-pid, libc::SIGTERM);
+                    }
+                }
             }
         }
     }
 
+    pub(crate) fn take_outgoing_frames(&self) -> Vec<RelayWSFrame> {
+        std::mem::take(&mut *self.outgoing_frames.lock().unwrap())
+    }
+
     pub fn handle_command_dispatch<F, E>(
-        &self,
+        self: &Arc<Self>,
         command_id: &str,
         target_device_id: &str,
         envelope: &EncryptedEnvelope,
@@ -141,7 +151,7 @@ impl RemoteSyncService {
     }
 
     fn execute_remote_cleanup<F: FnMut(RelayWSFrame)>(
-        &self,
+        self: &Arc<Self>,
         command: &CommandPayload,
         keys: &DerivedVaultKeys,
         device_id: &str,
@@ -215,6 +225,7 @@ impl RemoteSyncService {
             *active = Some(ActiveCleanup {
                 command_id: command.command_id.clone(),
                 canceled: Arc::clone(&canceled),
+                child_pid: Arc::new(AtomicI32::new(0)),
             });
         }
 
@@ -235,51 +246,63 @@ impl RemoteSyncService {
             });
         }
 
-        let before_bytes = DiskMetrics::sample(&config.volume_path, false)
-            .ok()
-            .map(|s| s.hard_available_bytes);
-        let run_result = CleanupExecutor::run(&recipe);
-        let after_bytes = DiskMetrics::sample(&config.volume_path, false)
-            .ok()
-            .map(|s| s.hard_available_bytes);
+        let child_pid = self
+            .active_cleanup
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|active| Arc::clone(&active.child_pid))
+            .unwrap_or_else(|| Arc::new(AtomicI32::new(0)));
+        let service = Arc::clone(self);
+        let command = command.clone();
+        let keys = keys.clone();
+        let device_id = device_id.to_string();
+        let volume_path = config.volume_path.clone();
+        thread::spawn(move || {
+            let before_bytes = DiskMetrics::sample(&volume_path, false)
+                .ok()
+                .map(|s| s.hard_available_bytes);
+            let run_result = CleanupExecutor::run_cancellable(&recipe, &canceled, &child_pid);
+            let after_bytes = DiskMetrics::sample(&volume_path, false)
+                .ok()
+                .map(|s| s.hard_available_bytes);
 
-        let was_canceled = canceled.load(Ordering::SeqCst);
-        *self.active_cleanup.lock().unwrap() = None;
+            let was_canceled = canceled.load(Ordering::SeqCst);
+            *service.active_cleanup.lock().unwrap() = None;
 
-        let reclaimed_bytes = before_bytes.zip(after_bytes).map(|(b, a)| a - b);
-        let final_state = if was_canceled {
-            CommandRunState::Canceled
-        } else if run_result.succeeded() {
-            CommandRunState::Succeeded
-        } else {
-            CommandRunState::Failed
-        };
-        let message = if was_canceled {
-            Some("Canceled".to_string())
-        } else if run_result.succeeded() {
-            None
-        } else {
-            Some(run_result.stderr.chars().take(300).collect())
-        };
-
-        let event = DiskhoundEvent::new(
-            EventType::Cleanup,
-            if final_state == CommandRunState::Succeeded {
-                EventSeverity::Info
+            let reclaimed_bytes = before_bytes.zip(after_bytes).map(|(b, a)| a - b);
+            let final_state = if was_canceled {
+                CommandRunState::Canceled
+            } else if run_result.succeeded() {
+                CommandRunState::Succeeded
             } else {
-                EventSeverity::Warning
-            },
-            format!("Remote cleanup {}: {}", final_state.as_str(), recipe.id),
-            format!(
-                "exit {} in {:.1}s — {}",
-                run_result.exit_code, run_result.duration_seconds, recipe.name
-            ),
-            serde_json::to_string(&run_result).unwrap_or_else(|_| "{}".to_string()),
-        );
-        let _ = self.watchdog.history_store.record_event(&event);
+                CommandRunState::Failed
+            };
+            let message = if was_canceled {
+                Some("Canceled".to_string())
+            } else if run_result.succeeded() {
+                None
+            } else {
+                Some(run_result.stderr.chars().take(300).collect())
+            };
 
-        emit_result(
-            &CommandResult {
+            let event = DiskhoundEvent::new(
+                EventType::Cleanup,
+                if final_state == CommandRunState::Succeeded {
+                    EventSeverity::Info
+                } else {
+                    EventSeverity::Warning
+                },
+                format!("Remote cleanup {}: {}", final_state.as_str(), recipe.id),
+                format!(
+                    "exit {} in {:.1}s — {}",
+                    run_result.exit_code, run_result.duration_seconds, recipe.name
+                ),
+                serde_json::to_string(&run_result).unwrap_or_else(|_| "{}".to_string()),
+            );
+            let _ = service.watchdog.history_store.record_event(&event);
+
+            let result = CommandResult {
                 command_id: command.command_id.clone(),
                 state: final_state,
                 exit_code: Some(run_result.exit_code),
@@ -287,11 +310,22 @@ impl RemoteSyncService {
                 duration_seconds: Some(run_result.duration_seconds),
                 message,
                 updated_at: Utc::now(),
-            },
-            keys,
-            device_id,
-            send_frame,
-        );
+            };
+            if let Ok(envelope) =
+                VaultCrypto::encrypt_json(&result, &keys, &device_id, PayloadType::CommandResult)
+            {
+                service
+                    .outgoing_frames
+                    .lock()
+                    .unwrap()
+                    .push(RelayWSFrame::CommandResult {
+                        command_id: result.command_id.clone(),
+                        device_id,
+                        status: result.state,
+                        envelope,
+                    });
+            }
+        });
     }
 
     /// Runs the persistent WebSocket loop with exponential backoff reconnect until `shutdown`.
@@ -319,6 +353,11 @@ impl RemoteSyncService {
                     self.set_connected(true, None, &on_event);
 
                     while !shutdown.load(Ordering::Relaxed) {
+                        for outgoing in self.take_outgoing_frames() {
+                            if let Ok(raw) = serde_json::to_string(&outgoing) {
+                                let _ = socket.send(Message::Text(raw));
+                            }
+                        }
                         match socket.read() {
                             Ok(Message::Text(text)) => {
                                 if let Ok(frame) = serde_json::from_str::<RelayWSFrame>(&text) {
@@ -366,6 +405,11 @@ impl RemoteSyncService {
                                 if e.kind() == io::ErrorKind::WouldBlock
                                     || e.kind() == io::ErrorKind::TimedOut =>
                             {
+                                for outgoing in self.take_outgoing_frames() {
+                                    if let Ok(raw) = serde_json::to_string(&outgoing) {
+                                        let _ = socket.send(Message::Text(raw));
+                                    }
+                                }
                                 continue;
                             }
                             Err(err) => {

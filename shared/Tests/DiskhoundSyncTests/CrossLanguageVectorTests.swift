@@ -150,9 +150,11 @@ final class CrossLanguageVectorTests: XCTestCase {
         XCTAssertEqual(Base64URL.encode(payloadData), vectors.ed25519.payloadBase64URL)
 
         let sig = try signingKey.sign(payloadData)
-        XCTAssertEqual(Base64URL.hexEncode(sig), vectors.ed25519.signatureHex)
-        XCTAssertEqual(Base64URL.encode(sig), vectors.ed25519.signatureBase64URL)
+        // CryptoKit randomizes Ed25519 signatures, so compare by verification rather than bytes.
         XCTAssertTrue(signingKey.verifyingKey.isValidSignature(sig, for: payloadData))
+        let vectorSignature = try XCTUnwrap(Base64URL.decode(vectors.ed25519.signatureBase64URL))
+        XCTAssertEqual(Base64URL.hexEncode(vectorSignature), vectors.ed25519.signatureHex)
+        XCTAssertTrue(signingKey.verifyingKey.isValidSignature(vectorSignature, for: payloadData))
 
         let signedEnvelope = SignedCommandEnvelope(
             payload: vectors.ed25519.payloadBase64URL,
