@@ -1,0 +1,21 @@
+[package]
+name = "diskhound"
+version = "0.0.0"
+edition = "2021"
+description = "Cross-platform disk headroom watchdog, attribution, and cleanup CLI"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+signal-hook = "0.3"
+thiserror = "2"
+toml = "0.8"
+ureq = "2"
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"

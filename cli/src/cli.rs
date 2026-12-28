@@ -1,0 +1,204 @@
+use clap::{Parser, Subcommand};
+
+use crate::cli_commands;
+use crate::paths::DiskhoundPaths;
+use crate::watchdog::WatchdogService;
+
+pub const BUILD_VERSION: &str = env!("DISKHOUND_BUILD_VERSION");
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "diskhound",
+    about = "Cross-platform disk headroom watchdog, attribution & trajectory tracker",
+    version = BUILD_VERSION,
+    disable_version_flag = true
+)]
+pub struct Cli {
+    /// Emit machine-readable JSON output
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// Print version
+    #[arg(short = 'v', long = "version")]
+    pub version: bool,
+
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Current disk headroom, VM swap & watched dirs (default)
+    Status,
+    /// Sample headroom + watched dirs now
+    Scan,
+    /// Show headroom trajectory sparkline
+    History {
+        #[arg(long, default_value_t = 24.0)]
+        hours: f64,
+    },
+    /// Attribute recent disk growth & swap delta
+    Diagnose {
+        #[arg(long, default_value_t = 24.0)]
+        hours: f64,
+        /// Scan scope: safe or full (also accepts --full-home)
+        #[arg(long, default_value = "safe")]
+        scope: String,
+        /// Scan the entire home directory
+        #[arg(long = "full-home")]
+        full_home: bool,
+    },
+    /// Manage watched folders, key logs, and presets
+    Watch {
+        #[command(subcommand)]
+        action: Option<WatchAction>,
+    },
+    /// View recorded spike, alert, cleanup, and config events
+    Logs {
+        #[arg(long = "type")]
+        event_type: Option<String>,
+        #[arg(long, default_value_t = 168.0)]
+        hours: f64,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    /// List, preview, or run cleanup recipes
+    Clean {
+        #[arg(long = "run")]
+        run_id: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run_id: Option<String>,
+    },
+    /// Send a test alert through configured hook/webhook
+    TestAlert,
+    /// Show paths and active settings
+    Config,
+    /// Run or inspect the background watchdog daemon
+    Daemon {
+        #[command(subcommand)]
+        action: Option<DaemonAction>,
+    },
+    /// Pair with remote E2EE sync relay (Phase 1B / PR 2)
+    Pair {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<String>,
+    },
+    /// Manage remote E2EE sync and paired devices (Phase 1B / PR 2)
+    Remote {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<String>,
+    },
+    /// Print version
+    Version,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WatchAction {
+    /// List watched directories
+    List,
+    /// Add or update a watched directory
+    Add {
+        path: String,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long, default_value = "folder")]
+        kind: String,
+        #[arg(long = "warn-mb")]
+        warn_mb: Option<i64>,
+    },
+    /// Remove a watched directory by path or label
+    #[command(alias = "rm")]
+    Remove { query: String },
+    /// List or apply built-in watch presets
+    #[command(alias = "preset")]
+    Presets {
+        #[command(subcommand)]
+        action: Option<PresetAction>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PresetAction {
+    /// List available watch presets
+    List,
+    /// Apply a preset by ID
+    Apply { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DaemonAction {
+    /// Run the daemon in the foreground
+    Run,
+    /// Show whether the daemon is running and socket status
+    Status,
+}
+
+pub fn run() -> i32 {
+    let cli = Cli::parse();
+
+    if cli.version || matches!(cli.command, Some(Commands::Version)) {
+        println!("diskhound {BUILD_VERSION}");
+        return 0;
+    }
+
+    let paths = DiskhoundPaths::resolve();
+
+    match cli.command {
+        Some(Commands::Pair { .. }) | Some(Commands::Remote { .. }) => {
+            eprintln!("Remote E2EE sync (`pair` / `remote`) will be added in Phase 1B (PR 2).");
+            return 1;
+        }
+        Some(Commands::Daemon { action }) => {
+            return match cli_commands::run_daemon(paths, action, cli.json) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    1
+                }
+            };
+        }
+        _ => {}
+    }
+
+    let service = match WatchdogService::open(paths) {
+        Ok(svc) => svc,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+
+    let result = match cli.command.unwrap_or(Commands::Status) {
+        Commands::Status => cli_commands::run_status(&service, cli.json),
+        Commands::Scan => cli_commands::run_scan(&service, cli.json),
+        Commands::History { hours } => cli_commands::run_history(&service, hours, cli.json),
+        Commands::Diagnose {
+            hours,
+            scope,
+            full_home,
+        } => cli_commands::run_diagnose(&service, hours, &scope, full_home, cli.json),
+        Commands::Watch { action } => cli_commands::run_watch(&service, action, cli.json),
+        Commands::Logs {
+            event_type,
+            hours,
+            limit,
+        } => cli_commands::run_logs(&service, event_type.as_deref(), hours, limit, cli.json),
+        Commands::Clean { run_id, dry_run_id } => {
+            cli_commands::run_clean(&service, run_id.as_deref(), dry_run_id.as_deref(), cli.json)
+        }
+        Commands::TestAlert => cli_commands::run_test_alert(&service, cli.json),
+        Commands::Config => cli_commands::run_config(&service, cli.json),
+        Commands::Daemon { .. }
+        | Commands::Pair { .. }
+        | Commands::Remote { .. }
+        | Commands::Version => Ok(()),
+    };
+
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
