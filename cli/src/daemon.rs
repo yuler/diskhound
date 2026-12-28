@@ -158,9 +158,6 @@ pub fn run_daemon_with_shutdown(
             match listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nonblocking(false);
-                    if let Ok(writer) = stream.try_clone() {
-                        accept_subs.lock().unwrap().push(writer);
-                    }
                     let svc = Arc::clone(&accept_service);
                     let subs = Arc::clone(&accept_subs);
                     let rel = Arc::clone(&accept_reload);
@@ -221,27 +218,51 @@ fn handle_client(
     let Ok(reader_stream) = stream.try_clone() else {
         return;
     };
-    let reader = BufReader::new(reader_stream);
-    for line in reader.lines() {
-        let Ok(line) = line else { break };
+    // Do not subscribe on accept. A one-shot RPC client reads the first line as
+    // its reply, so broadcasts must not be written before that reply. Passive
+    // listeners (macOS event stream) send nothing and are subscribed after a
+    // short idle period. Command clients are subscribed only after the reply.
+    let mut subscribed = false;
+    let _ = reader_stream.set_read_timeout(Some(Duration::from_millis(750)));
+    let mut reader = BufReader::new(reader_stream);
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(err)
+                if err.kind() == io::ErrorKind::WouldBlock
+                    || err.kind() == io::ErrorKind::TimedOut =>
+            {
+                if !subscribed {
+                    subscribe(&subscribers, &stream);
+                    subscribed = true;
+                    let _ = reader.get_ref().set_read_timeout(None);
+                }
+                continue;
+            }
+            Err(_) => break,
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
+        let mut scan_tick = None;
         let resp = match serde_json::from_str::<Value>(trimmed) {
             Ok(val) => match val.get("cmd").and_then(|v| v.as_str()) {
                 Some("ping") => json!({ "ok": true, "event": "pong", "pid": std::process::id() }),
                 Some("status") => build_status_json(&service),
                 Some("scan") => match service.perform_tick(true, true) {
                     Ok(tick) => {
-                        broadcast_tick(&subscribers, &tick);
-                        json!({
+                        let resp = json!({
                             "ok": true,
                             "level": tick.level,
                             "snapshot": tick.snapshot,
                             "directoryCount": tick.directory_deltas.iter().filter(|d| d.exists).count(),
                             "spikeEvent": tick.spike_event,
-                        })
+                        });
+                        scan_tick = Some(tick);
+                        resp
                     }
                     Err(e) => json!({ "ok": false, "error": e.to_string() }),
                 },
@@ -258,6 +279,20 @@ fn handle_client(
                 break;
             }
         }
+        if !subscribed {
+            subscribe(&subscribers, &stream);
+            subscribed = true;
+            let _ = reader.get_ref().set_read_timeout(None);
+        }
+        if let Some(tick) = scan_tick.as_ref() {
+            broadcast_tick(&subscribers, tick);
+        }
+    }
+}
+
+fn subscribe(subscribers: &Arc<Mutex<Vec<UnixStream>>>, stream: &UnixStream) {
+    if let Ok(writer) = stream.try_clone() {
+        subscribers.lock().unwrap().push(writer);
     }
 }
 
@@ -365,6 +400,29 @@ mod tests {
         let val: Value = serde_json::from_str(&ping).unwrap();
         assert_eq!(val["ok"], true);
         assert_eq!(val["event"], "pong");
+
+        // A scan broadcasts tick events; the command reply must still be the first line.
+        let scan = send_socket_command(&paths.daemon_sock(), r#"{"cmd":"scan"}"#).unwrap();
+        let scan_val: Value = serde_json::from_str(&scan).unwrap();
+        assert_eq!(scan_val["ok"], true);
+        assert!(scan_val.get("snapshot").is_some());
+        assert_ne!(scan_val["event"], "tick");
+
+        // A passive listener that sends nothing still receives broadcast events.
+        let mut listener = UnixStream::connect(paths.daemon_sock()).unwrap();
+        listener
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        thread::sleep(Duration::from_millis(1200));
+        let reload = send_socket_command(&paths.daemon_sock(), r#"{"cmd":"reload"}"#).unwrap();
+        let reload_val: Value = serde_json::from_str(&reload).unwrap();
+        assert_eq!(reload_val["ok"], true);
+        let mut event_line = String::new();
+        BufReader::new(&mut listener)
+            .read_line(&mut event_line)
+            .unwrap();
+        let event_val: Value = serde_json::from_str(event_line.trim()).unwrap();
+        assert_eq!(event_val["event"], "config_reloaded");
 
         shutdown.store(true, Ordering::SeqCst);
         handle.join().unwrap();

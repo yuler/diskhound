@@ -166,6 +166,9 @@ fn sample_macos(
     let total_bytes = (fs.f_blocks as i128 * block_size).min(i64::MAX as i128) as i64;
     let hard_available_bytes = (fs.f_bavail as i128 * block_size).min(i64::MAX as i128) as i64;
     let used_bytes = (total_bytes - hard_available_bytes).max(0);
+    let important_available_bytes =
+        macos_important_available_bytes(volume_path).unwrap_or(hard_available_bytes);
+    let purgeable_bytes = (important_available_bytes - hard_available_bytes).max(0);
     let (swap_used, swap_total) = sample_macos_swap();
     let now = Utc::now();
     let apfs_snapshot_count = sample_apfs_snapshot_count(volume_path, force_snapshot_check, now);
@@ -175,13 +178,107 @@ fn sample_macos(
         volume_path: volume_path.to_string(),
         total_bytes,
         hard_available_bytes,
-        important_available_bytes: hard_available_bytes,
-        purgeable_bytes: 0,
+        important_available_bytes,
+        purgeable_bytes,
         used_bytes,
         vm_swap_used_bytes: swap_used,
         vm_swap_total_bytes: swap_total,
         apfs_snapshot_count,
     })
+}
+
+/// Reads macOS "available for important usage" (hard available + APFS purgeable)
+/// through Foundation's NSURLVolumeAvailableCapacityForImportantUsageKey, matching
+/// the previous Swift DiskMetrics implementation. Returns None when the value
+/// cannot be read so callers can fall back to the strict statfs headroom.
+#[cfg(target_os = "macos")]
+fn macos_important_available_bytes(volume_path: &str) -> Option<i64> {
+    use std::ffi::{c_char, c_void, CString};
+
+    #[link(name = "Foundation", kind = "framework")]
+    extern "C" {}
+
+    #[link(name = "objc", kind = "dylib")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    type Id = *mut c_void;
+    type Sel = *mut c_void;
+
+    unsafe fn class(name: &str) -> Id {
+        let c = CString::new(name).unwrap();
+        objc_getClass(c.as_ptr())
+    }
+    unsafe fn sel(name: &str) -> Sel {
+        let c = CString::new(name).unwrap();
+        sel_registerName(c.as_ptr())
+    }
+    unsafe fn send_id_id(receiver: Id, selector: Sel, arg: Id) -> Id {
+        let f: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        f(receiver, selector, arg)
+    }
+    unsafe fn send_id_id_id(receiver: Id, selector: Sel, a: Id, b: Id) -> Id {
+        let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> Id =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        f(receiver, selector, a, b)
+    }
+    unsafe fn send_i64(receiver: Id, selector: Sel) -> i64 {
+        let f: unsafe extern "C" fn(Id, Sel) -> i64 =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        f(receiver, selector)
+    }
+
+    let path = CString::new(volume_path).ok()?;
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let result = (|| {
+            let ns_path = send_id_id(
+                class("NSString"),
+                sel("stringWithUTF8String:"),
+                path.as_ptr() as Id,
+            );
+            if ns_path.is_null() {
+                return None;
+            }
+            let url = send_id_id(class("NSURL"), sel("fileURLWithPath:"), ns_path);
+            if url.is_null() {
+                return None;
+            }
+            let key = send_id_id(
+                class("NSString"),
+                sel("stringWithUTF8String:"),
+                c"NSURLVolumeAvailableCapacityForImportantUsageKey".as_ptr() as Id,
+            );
+            let keys = send_id_id(class("NSArray"), sel("arrayWithObject:"), key);
+            let values = send_id_id_id(
+                url,
+                sel("resourceValuesForKeys:error:"),
+                keys,
+                std::ptr::null_mut(),
+            );
+            if values.is_null() {
+                return None;
+            }
+            let number = send_id_id(values, sel("objectForKey:"), key);
+            if number.is_null() {
+                return None;
+            }
+            let value = send_i64(number, sel("longLongValue"));
+            if value > 0 {
+                Some(value)
+            } else {
+                None
+            }
+        })();
+        objc_autoreleasePoolPop(pool);
+        result
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -228,7 +325,8 @@ fn sample_apfs_snapshot_count(volume_path: &str, force: bool, now: DateTime<Utc>
     use std::process::Command;
     use std::sync::{Mutex, OnceLock};
 
-    static CACHE: OnceLock<Mutex<HashMap<String, (DateTime<Utc>, i64)>>> = OnceLock::new();
+    type SnapshotCache = Mutex<HashMap<String, (DateTime<Utc>, i64)>>;
+    static CACHE: OnceLock<SnapshotCache> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
 
     if !force {
