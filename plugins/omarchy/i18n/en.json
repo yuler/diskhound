@@ -1,0 +1,49 @@
+{
+  "status.ok": "OK",
+  "status.warning": "WARNING",
+  "status.critical": "CRITICAL",
+  "status.loading": "Loading…",
+
+  "daemon.running": "Daemon running",
+  "daemon.stopped": "Daemon stopped",
+
+  "action.scanNow": "Scan Now",
+  "action.scanning": "Scanning…",
+  "action.refresh": "Refresh",
+  "action.run": "Run",
+  "action.running": "Running…",
+  "action.recheck": "Recheck CLI",
+
+  "overview.volume": "Volume %1",
+  "overview.available": "Hard Available",
+  "overview.used": "%1% used",
+  "overview.swap": "Swap %1 / %2",
+  "overview.purgeable": "Purgeable %1",
+  "overview.thresholds": "Warn < %1 GB · Crit < %2 GB",
+
+  "chart.title": "24h Headroom Trend",
+  "chart.empty": "No 24h history yet. Run a scan or start the daemon.",
+  "chart.min": "Min %1",
+  "chart.max": "Max %1",
+
+  "dirs.title": "Watched Directories",
+  "dirs.empty": "No directory baseline yet. Click Scan Now.",
+  "dirs.warn": "WARN",
+  "dirs.noBaseline": "—",
+
+  "cleanups.title": "Cleanup Recipes",
+  "cleanups.empty": "No cleanup recipes configured.",
+  "cleanups.ok": "Done in %1s",
+  "cleanups.failed": "Failed (exit %1)",
+  "cleanups.na": "n/a",
+
+  "cli.missingTitle": "diskhound CLI not found",
+  "cli.missingBody": "Install the diskhound binary into ~/.local/bin/diskhound or set a custom CLI path in widget settings.",
+  "cli.missingHint": "Run: mise run cli:install",
+
+  "tooltip.missing": "Diskhound — CLI not found",
+  "tooltip.header": "Diskhound · %1",
+  "tooltip.available": "Available: %1 (%2% used)",
+  "tooltip.daemonOn": "Daemon: running",
+  "tooltip.daemonOff": "Daemon: stopped"
+}

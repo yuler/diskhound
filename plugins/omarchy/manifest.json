@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "diskhound",
+  "name": "Diskhound",
+  "version": "0.0.0",
+  "author": "Yu Le",
+  "license": "MIT",
+  "description": "Real-time disk headroom monitor, 24h trajectory chart, watched directory growth leaderboard, and one-click cleanup recipes.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Diskhound",
+    "description": "Disk headroom indicator, 24h trend chart, watched directories, and cleanup recipes powered by diskhound CLI.",
+    "category": "System",
+    "defaultSection": "right",
+    "allowMultiple": false,
+    "defaults": {
+      "cliPath": ""
+    },
+    "schema": [
+      {
+        "key": "cliPath",
+        "type": "string",
+        "label": "Custom diskhound CLI path",
+        "defaultValue": "",
+        "description": "Optional path to the diskhound CLI binary. Leave empty to auto-detect from PATH."
+      }
+    ]
+  }
+}
