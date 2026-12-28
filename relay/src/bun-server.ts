@@ -19,6 +19,7 @@ export interface BunServerOptions {
   port?: number;
   hostname?: string;
   dbPath?: string;
+  accessToken?: string;
   pushDispatcher?: PushDispatcher;
   pushGatewayRateLimit?: RateLimiterOptions;
   offlineSweepIntervalMs?: number;
@@ -85,6 +86,7 @@ export function startBunServer(options: BunServerOptions = {}): RunningBunRelay 
     store,
     hub,
     pushDispatcher,
+    accessToken: options.accessToken ?? process.env.RELAY_ACCESS_TOKEN,
     pushGatewayRateLimit: options.pushGatewayRateLimit,
   });
 
