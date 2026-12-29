@@ -1,5 +1,8 @@
+#[cfg(not(target_os = "macos"))]
 use std::env;
+#[cfg(not(target_os = "macos"))]
 use std::fs;
+#[cfg(not(target_os = "macos"))]
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};

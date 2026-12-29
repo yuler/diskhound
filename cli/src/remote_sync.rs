@@ -1,6 +1,6 @@
 // WebSocket command loop lives in `cli/src/remote_commands.rs`; telemetry builders live in `cli/src/remote_telemetry.rs`.
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
@@ -19,7 +19,8 @@ use crate::metrics::DiskSnapshot;
 use crate::remote_client::{RemoteClientError, RemoteSyncClient};
 use crate::remote_models::{
     AlertSeverityLevel, DeviceRole, EventPayload, PayloadType, PushAlertPayload,
-    RelayPushEnvelopeBody, RelayPushNotificationBody, RevokeDeviceResponse, VaultStateResponse,
+    RelayPushEnvelopeBody, RelayPushNotificationBody, RelayWSFrame, RevokeDeviceResponse,
+    VaultStateResponse,
 };
 use crate::remote_store::{CredentialStoreError, RemoteCredentialStore, RemoteCredentials};
 use crate::remote_telemetry::{
@@ -68,6 +69,7 @@ struct SyncTimers {
 pub(crate) struct ActiveCleanup {
     pub(crate) command_id: String,
     pub(crate) canceled: Arc<AtomicBool>,
+    pub(crate) child_pid: Arc<AtomicI32>,
 }
 
 pub struct RemoteSyncService {
@@ -78,6 +80,7 @@ pub struct RemoteSyncService {
     status: Mutex<RemoteLiveStatus>,
     timers: Mutex<SyncTimers>,
     pub(crate) active_cleanup: Mutex<Option<ActiveCleanup>>,
+    pub(crate) outgoing_frames: Mutex<Vec<RelayWSFrame>>,
 }
 
 impl RemoteSyncService {
@@ -106,6 +109,7 @@ impl RemoteSyncService {
                 last_bundle_at: None,
             }),
             active_cleanup: Mutex::new(None),
+            outgoing_frames: Mutex::new(Vec::new()),
         }
     }
 

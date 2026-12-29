@@ -162,8 +162,9 @@ public final class DaemonSocketClient: Sendable {
                     activeFD = -1
                     lock.unlock()
                     if fd >= 0 {
+                        // Only unblock the reader. The reader thread owns the close,
+                        // so the descriptor cannot be closed twice and reused.
                         Darwin.shutdown(fd, SHUT_RDWR)
-                        Darwin.close(fd)
                     }
                 }
 
