@@ -149,4 +149,75 @@ describe("relay abuse protection (access token, rate limits, payload cap)", () =
 
     store.close();
   });
+
+  test("accepts schema-maximum telemetry bodies under the default cap", async () => {
+    const store = new SqliteRelayStore(":memory:");
+    const app = createApp({
+      store,
+      hub: new MemoryVaultHub(),
+    });
+
+    const created = await app.request("/v1/vaults", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        vaultId: VAULT_1,
+        deviceId: "host-1",
+        role: "host",
+        signPub: "host_pub_key_1234567890",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const { relayToken } = (await created.json()) as { relayToken: string };
+
+    const body = JSON.stringify({
+      snapshotBlob: "s".repeat(65536),
+      bundleBlob: "b".repeat(262144),
+      alwaysOn: true,
+    });
+    expect(Buffer.byteLength(body)).toBeGreaterThan(256 * 1024);
+
+    const res = await app.request("/v1/hosts/host-1/telemetry", {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${relayToken}`,
+        "content-length": String(Buffer.byteLength(body)),
+      },
+      body,
+    });
+    expect(res.status).toBe(200);
+
+    store.close();
+  });
+
+  test("rejects oversized bodies that omit Content-Length", async () => {
+    const store = new SqliteRelayStore(":memory:");
+    const app = createApp({
+      store,
+      hub: new MemoryVaultHub(),
+      maxBodyBytes: 128,
+    });
+
+    const body = "x".repeat(256);
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(body));
+        controller.close();
+      },
+    });
+    const req = new Request("http://localhost/v1/vaults", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    expect(req.headers.get("content-length")).toBeNull();
+
+    const res = await app.request(req);
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: string }).error).toBe("PAYLOAD_TOO_LARGE");
+
+    store.close();
+  });
 });
