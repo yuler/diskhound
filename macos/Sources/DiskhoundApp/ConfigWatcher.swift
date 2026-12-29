@@ -88,14 +88,16 @@ extension AppState {
     }
 
     func refreshCleanupEstimates() async {
+        // Measure what will be on disk once queued edits land.
+        await flushPendingWrites()
+        guard !Task.isCancelled else { return }
         do {
             let items = try await cli.runJSON(["clean", "--estimate", "--json"], as: [CleanupItemResponse].self)
-            let latest = items.map(\.recipe)
-            if latest != recipes {
-                recipes = latest
-            }
+            // Estimating is slow and the CLI run ignores cancellation. Never let a stale
+            // result overwrite newer recipe edits or estimates.
+            guard !Task.isCancelled else { return }
             var nextEstimates: [String: CleanupEstimate] = [:]
-            for item in items {
+            for item in items where recipes.contains(item.recipe) {
                 nextEstimates[item.recipe.id] = CleanupEstimate(estimatedBytes: item.estimatedBytes)
             }
             cleanupEstimates = nextEstimates

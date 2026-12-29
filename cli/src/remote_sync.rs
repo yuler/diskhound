@@ -289,13 +289,13 @@ impl RemoteSyncService {
     }
 
     pub fn unpair(&self) -> Result<(), RemoteSyncError> {
+        let mut cfg = self.watchdog.config_store.try_load_config()?;
         if let Some(creds) = self.credential_store.load()? {
             let _ =
                 self.client
                     .revoke_device(&creds.relay_url, &creds.device_id, &creds.relay_token);
             self.credential_store.clear()?;
         }
-        let mut cfg = self.watchdog.config_store.load_config();
         cfg.remote.enabled = false;
         self.watchdog.config_store.save_config(&cfg)?;
         Ok(())

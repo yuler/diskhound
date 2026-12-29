@@ -136,7 +136,6 @@ final class AppState {
 
         let socket = DaemonSocketClient(paths: paths)
         self.daemonSocket = socket
-        startSocketListener(socket)
 
         configWatcher = ConfigDirectoryWatcher(directory: paths.configDirectory) { [weak self] in
             Task { await self?.reloadFromDisk() }
@@ -200,6 +199,8 @@ final class AppState {
     private func bootstrap() async {
         await refreshNotificationStatus()
         await reloadFromDisk()
+        // Subscribe after loading config so replayed alerts honor the notification setting.
+        if !didShutdown, let daemonSocket { startSocketListener(daemonSocket) }
         await loadWatchPresets()
         await scanNow(forceDirectories: true, userInitiated: false)
     }
@@ -463,7 +464,8 @@ final class AppState {
                 self.lastError = nil
                 await self.notifyDaemonReload()
                 if watchedChanged {
-                    await self.scanNow(forceDirectories: true, userInitiated: false)
+                    // Rescan outside the write queue so later saves are not held back.
+                    Task { await self.scanNow(forceDirectories: true, userInitiated: false) }
                 }
             } catch {
                 self.lastError = error.localizedDescription

@@ -198,6 +198,8 @@ impl ConfigStore {
     }
 
     pub fn save_config(&self, cfg: &DiskhoundConfig) -> Result<(), ConfigError> {
+        // Never replace a file the user may still want to repair.
+        self.try_load_config()?;
         self.paths.ensure_directories_exist()?;
         let mut lines = vec![
             "# diskhound configuration".to_string(),
@@ -314,6 +316,10 @@ impl ConfigStore {
     }
 
     pub fn save_recipes(&self, recipes: &[CleanupRecipe]) -> Result<(), ConfigError> {
+        let path = self.paths.cleanup_file();
+        if path.exists() {
+            parse_recipes(&fs::read_to_string(&path)?, &path)?;
+        }
         self.paths.ensure_directories_exist()?;
         let mut lines = vec![
             "# diskhound cleanup configuration".to_string(),

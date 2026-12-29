@@ -68,6 +68,10 @@ fn invalid_toml_surfaces_parse_error_and_refuses_to_overwrite() {
         store.add_watched_directory(WatchedDirectory::folder("Tmp", "/tmp")),
         Err(ConfigError::Parse { .. })
     ));
+    assert!(matches!(
+        store.save_config(&store.load_config()),
+        Err(ConfigError::Parse { .. })
+    ));
     assert_eq!(
         fs::read_to_string(store.paths.config_file()).unwrap(),
         broken
@@ -76,6 +80,10 @@ fn invalid_toml_surfaces_parse_error_and_refuses_to_overwrite() {
     fs::write(store.paths.cleanup_file(), broken).unwrap();
     assert!(matches!(
         store.try_load_recipes(),
+        Err(ConfigError::Parse { .. })
+    ));
+    assert!(matches!(
+        store.save_recipes(&[]),
         Err(ConfigError::Parse { .. })
     ));
     assert_eq!(

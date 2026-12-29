@@ -470,6 +470,8 @@ mod tests {
     #[test]
     fn unsupported_and_edited_recipes_return_unknown() {
         let defaults = crate::presets::default_cleanup_recipes();
+        // Linux only lists docker-prune when docker is installed.
+        #[cfg(target_os = "macos")]
         assert!(defaults.iter().any(|r| r.id == "docker-prune"));
         for id in ["pnpm-store-prune", "docker-prune"] {
             if let Some(recipe) = defaults.iter().find(|r| r.id == id) {
