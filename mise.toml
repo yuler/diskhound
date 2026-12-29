@@ -116,6 +116,24 @@ run = "./scripts/cli-install.sh prod"
 description = "Show whether ~/.local/bin/diskhound points to local or prod"
 run = "./scripts/cli-install.sh status"
 
+# ─── Omarchy Plugin ──────────────────────────────────────────────────────────
+
+[tasks."omarchy:install"]
+description = "Link plugins/omarchy into Omarchy Shell, enable widget, and start systemd user daemon"
+run = "./scripts/omarchy-install.sh install"
+
+[tasks."omarchy:uninstall"]
+description = "Remove Omarchy plugin symlink and stop/disable systemd user daemon"
+run = "./scripts/omarchy-install.sh uninstall"
+
+[tasks."omarchy:status"]
+description = "Show Omarchy plugin, CLI, and systemd user daemon status"
+run = "./scripts/omarchy-install.sh status"
+
+[tasks."omarchy:check"]
+description = "Validate Omarchy plugin manifest, i18n JSON, daemon_bridge.py, and QML lint"
+run = "./scripts/omarchy-install.sh check"
+
 # ─── Shared (DiskhoundSync) ──────────────────────────────────────────────────
 
 [tasks."shared:test"]

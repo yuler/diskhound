@@ -6,7 +6,10 @@ Diskhound monitors free space on macOS, charts changes over time and runs indivi
 
 ```text
 diskhound/
-├── macos/          # SwiftPM package (DiskhoundCore, DiskhoundApp, diskhound CLI)
+├── cli/            # Rust cross-platform core engine, CLI, and background daemon (`diskhound`)
+├── spec/           # Cross-language JSON & E2EE crypto test vectors
+├── plugins/omarchy/# Omarchy Shell (Quickshell) topbar widget, panel, and systemd user service
+├── macos/          # SwiftPM package (DiskhoundCore, DiskhoundApp)
 ├── shared/         # Multiplatform SwiftPM (DiskhoundSync: E2EE crypto, DTOs, pairing URI)
 ├── relay/          # Hono E2EE relay (Cloudflare Workers + D1/DO, Bun/Docker self-host)
 ├── ios/            # SwiftUI iOS 17+ companion app, NSE, and WidgetKit (XcodeGen)
@@ -64,7 +67,11 @@ mise run menu           # Interactive task picker (gum)
 | `mise run cli:install`         | Build local `diskhound` CLI (debug; `-- --release` for release) and symlink `~/.local/bin/diskhound`              |
 | `mise run cli:install:prod`    | Download/cache production `diskhound` CLI from GitHub Releases and symlink `~/.local/bin/diskhound`               |
 | `mise run cli:status`          | Show whether `~/.local/bin/diskhound` points to `local` or `prod`                                                 |
-| `mise run shared:test`         | Run `shared/` (`DiskhoundSync`) SwiftPM unit tests                                                               |
+| `mise run omarchy:install`     | Symlink `plugins/omarchy/`, enable bar widget, and install/start `systemd --user` daemon                          |
+| `mise run omarchy:status`      | Show Omarchy plugin, CLI, and `systemd --user` daemon status                                                      |
+| `mise run omarchy:uninstall`   | Remove Omarchy plugin symlink and stop/disable `systemd --user` daemon                                            |
+| `mise run omarchy:check`       | Validate Omarchy plugin manifest, i18n JSON, `daemon_bridge.py`, and QML lint                                     |
+| `mise run shared:test`         | Run `shared/` (`DiskhoundSync`) SwiftPM unit tests                                                                |
 | `mise run relay:dev`           | Start the local Bun E2EE relay server (`http://localhost:8787`)                                                   |
 | `mise run relay:test`          | Run `relay/` Bun test suite                                                                                       |
 | `mise run relay:typecheck`     | Typecheck `relay/` TypeScript sources                                                                             |

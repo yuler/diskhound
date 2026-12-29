@@ -27,6 +27,8 @@ Guidelines for coding agents for this repo
 ## Repository Layout & Common Commands
 
 - `cli/` — Rust cross-platform core engine, CLI, and background daemon (`diskhound`)
+- `spec/` — Cross-language JSON & E2EE crypto test vectors
+- `plugins/omarchy/` — Omarchy Shell (Quickshell) topbar widget, popover panel, and `systemd --user` service
 - `macos/` — Thin SwiftUI macOS menu bar & dashboard shell (`DiskhoundCore` bridge/DTOs + `DiskhoundApp`)
 - `shared/` — Shared Swift E2EE sync library (`DiskhoundSync`, used by `ios/`)
 - `website/` — Vite + React static website (`bun`)
@@ -44,5 +46,8 @@ Guidelines for coding agents for this repo
 | `mise run cli:install`        | Build local `diskhound` CLI and symlink `~/.local/bin/diskhound`              |
 | `mise run cli:install:prod`   | Download/cache production CLI and symlink `~/.local/bin/diskhound`            |
 | `mise run cli:status`         | Show whether `~/.local/bin/diskhound` points to `local` or `prod`             |
+| `mise run omarchy:install`    | Link `plugins/omarchy/`, enable widget, and start `systemd --user` daemon     |
+| `mise run omarchy:status`     | Show Omarchy plugin, CLI, and `systemd --user` daemon status                  |
+| `mise run omarchy:uninstall`  | Remove Omarchy plugin symlink and stop/disable `systemd --user` daemon        |
 | `mise run check`              | Run Swift tests, shell syntax checks, and release script unit tests           |
 

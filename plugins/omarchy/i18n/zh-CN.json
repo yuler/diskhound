@@ -1,0 +1,49 @@
+{
+  "status.ok": "正常",
+  "status.warning": "警告",
+  "status.critical": "严重",
+  "status.loading": "加载中…",
+
+  "daemon.running": "守护进程运行中",
+  "daemon.stopped": "守护进程未运行",
+
+  "action.scanNow": "立即扫描",
+  "action.scanning": "扫描中…",
+  "action.refresh": "刷新",
+  "action.run": "清理",
+  "action.running": "执行中…",
+  "action.recheck": "重新检测 CLI",
+
+  "overview.volume": "卷 %1",
+  "overview.available": "硬可用空间",
+  "overview.used": "已用 %1%",
+  "overview.swap": "交换区 %1 / %2",
+  "overview.purgeable": "可清除 %1",
+  "overview.thresholds": "警告 < %1 GB · 严重 < %2 GB",
+
+  "chart.title": "24 小时可用空间趋势",
+  "chart.empty": "暂无 24 小时历史记录，请运行扫描或启动守护进程。",
+  "chart.min": "最低 %1",
+  "chart.max": "最高 %1",
+
+  "dirs.title": "监控目录排行",
+  "dirs.empty": "暂无目录基线数据，点击「立即扫描」。",
+  "dirs.warn": "超限",
+  "dirs.noBaseline": "—",
+
+  "cleanups.title": "一键清理方案",
+  "cleanups.empty": "未配置清理方案。",
+  "cleanups.ok": "完成（%1s）",
+  "cleanups.failed": "失败（退出码 %1）",
+  "cleanups.na": "未知",
+
+  "cli.missingTitle": "未找到 diskhound CLI",
+  "cli.missingBody": "请将 diskhound 安装到 ~/.local/bin/diskhound，或在插件设置中指定自定义路径。",
+  "cli.missingHint": "运行: mise run cli:install",
+
+  "tooltip.missing": "Diskhound — 未找到 CLI",
+  "tooltip.header": "Diskhound · %1",
+  "tooltip.available": "可用空间：%1（已用 %2%）",
+  "tooltip.daemonOn": "守护进程：运行中",
+  "tooltip.daemonOff": "守护进程：未运行"
+}
