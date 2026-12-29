@@ -50,6 +50,10 @@ impl RemoteSyncService {
         F: FnMut(RelayWSFrame),
         E: FnMut(Value),
     {
+        let config = self.watchdog.config_store.load_config();
+        if !config.remote.enabled {
+            return;
+        }
         let Some(creds) = self.current_credentials() else {
             return;
         };
@@ -104,13 +108,25 @@ impl RemoteSyncService {
         match command.action {
             CommandAction::Refresh => {
                 if let Ok(tick) = self.watchdog.perform_tick(true, true) {
-                    let _ = self.upload_heartbeat(
-                        &tick.snapshot,
-                        tick.level,
-                        &tick.directory_deltas,
-                        true,
-                        true,
-                    );
+                    on_event(json!({
+                        "event": "tick",
+                        "level": tick.level,
+                        "snapshot": tick.snapshot,
+                        "didScanDirectories": tick.did_scan_directories,
+                    }));
+                    if let Some(payload) = &tick.alert_payload {
+                        on_event(json!({
+                            "event": "alert",
+                            "payload": payload,
+                        }));
+                    }
+                    if let Some(spike) = &tick.spike_event {
+                        on_event(json!({
+                            "event": "spike",
+                            "spike": spike,
+                        }));
+                    }
+                    self.push_tick(&tick, true, true);
                 }
                 emit_result(
                     &simple_result(
@@ -346,6 +362,13 @@ impl RemoteSyncService {
                 continue;
             }
 
+            let active_session = (
+                creds.relay_url.clone(),
+                creds.device_id.clone(),
+                creds.relay_token.clone(),
+            );
+            let mut closed_due_to_config = false;
+
             match self.client.connect_ws(&creds.relay_url, &creds.relay_token) {
                 Ok(mut socket) => {
                     backoff_secs = 1;
@@ -353,6 +376,17 @@ impl RemoteSyncService {
                     self.set_connected(true, None, &on_event);
 
                     while !shutdown.load(Ordering::Relaxed) {
+                        let live_cfg = self.watchdog.config_store.load_config();
+                        let live_session = self
+                            .current_credentials()
+                            .map(|c| (c.relay_url, c.device_id, c.relay_token));
+                        if !live_cfg.remote.enabled
+                            || live_session.as_ref() != Some(&active_session)
+                        {
+                            closed_due_to_config = true;
+                            break;
+                        }
+
                         for outgoing in self.take_outgoing_frames() {
                             if let Ok(raw) = serde_json::to_string(&outgoing) {
                                 let _ = socket.send(Message::Text(raw));
@@ -426,6 +460,11 @@ impl RemoteSyncService {
                 }
             }
 
+            if closed_due_to_config {
+                backoff_secs = 1;
+                continue;
+            }
+
             let wait_until = Instant::now() + StdDuration::from_secs(backoff_secs);
             while !shutdown.load(Ordering::Relaxed) && Instant::now() < wait_until {
                 thread::sleep(StdDuration::from_millis(250));
@@ -480,3 +519,4 @@ fn emit_result<F: FnMut(RelayWSFrame)>(
         });
     }
 }
+// Integration tests live in `cli/tests/remote_commands.rs`.

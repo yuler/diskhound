@@ -57,7 +57,7 @@ struct CleanupsView: View {
         }
         .task(id: targets, priority: .utility) {
             guard !targets.isEmpty else { return }
-            await appState.reloadRecipesFromDisk()
+            await appState.refreshCleanupEstimates()
         }
         .alert(l.t("Run cleanup?", "确认清理？"), isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }

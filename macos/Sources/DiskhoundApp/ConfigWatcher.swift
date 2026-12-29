@@ -73,48 +73,66 @@ extension AppState {
     }
 
     func reloadRecipesFromDisk() async {
-        guard let items = try? await cli.runJSON(["clean", "--json"], as: [CleanupItemResponse].self) else {
-            return
+        do {
+            let items = try await cli.runJSON(["clean", "--json"], as: [CleanupItemResponse].self)
+            let latest = items.map(\.recipe)
+            let changed = latest != recipes
+            if changed {
+                recipes = latest
+                let validIDs = Set(latest.map(\.id))
+                cleanupEstimates = cleanupEstimates.filter { validIDs.contains($0.key) }
+            }
+        } catch {
+            self.lastError = error.localizedDescription
         }
-        let latest = items.map(\.recipe)
-        if latest != recipes {
-            recipes = latest
-        }
-        var nextEstimates: [String: CleanupEstimate] = [:]
-        for item in items {
-            nextEstimates[item.recipe.id] = CleanupEstimate(
-                recipe: item.recipe,
-                estimatedBytes: item.estimatedBytes
-            )
-        }
-        cleanupEstimates = nextEstimates
     }
 
-    func saveRecipe(_ recipe: CleanupRecipe) {
+    func refreshCleanupEstimates() async {
+        do {
+            let items = try await cli.runJSON(["clean", "--estimate", "--json"], as: [CleanupItemResponse].self)
+            let latest = items.map(\.recipe)
+            if latest != recipes {
+                recipes = latest
+            }
+            var nextEstimates: [String: CleanupEstimate] = [:]
+            for item in items {
+                nextEstimates[item.recipe.id] = CleanupEstimate(estimatedBytes: item.estimatedBytes)
+            }
+            cleanupEstimates = nextEstimates
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func saveRecipe(_ recipe: CleanupRecipe) -> Task<Void, Never> {
         var updated = recipes
         if let idx = updated.firstIndex(where: { $0.id == recipe.id }) {
             updated[idx] = recipe
         } else {
             updated.append(recipe)
         }
-        persistRecipes(updated)
+        return persistRecipes(updated)
     }
 
-    func deleteRecipe(id: String) {
+    @discardableResult
+    func deleteRecipe(id: String) -> Task<Void, Never> {
         var updated = recipes
         updated.removeAll { $0.id == id }
-        persistRecipes(updated)
+        return persistRecipes(updated)
     }
 
-    private func persistRecipes(_ updated: [CleanupRecipe]) {
+    @discardableResult
+    private func persistRecipes(_ updated: [CleanupRecipe]) -> Task<Void, Never> {
         self.recipes = updated
-        Task {
+        return enqueueWrite { [weak self] in
+            guard let self else { return }
             do {
                 let data = try CLIJSONCoding.makeEncoder().encode(updated)
-                _ = try await cli.run(["clean", "--save-json", "--json"], stdin: data)
+                _ = try await self.cli.run(["clean", "--save-json", "--json"], stdin: data)
                 self.lastError = nil
-                await reloadRecipesFromDisk()
-                await notifyDaemonReload()
+                await self.reloadRecipesFromDisk()
+                await self.notifyDaemonReload()
             } catch {
                 self.lastError = error.localizedDescription
             }

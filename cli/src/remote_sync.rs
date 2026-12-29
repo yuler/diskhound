@@ -14,7 +14,8 @@ use crate::config::ConfigError;
 use crate::crypto::{
     CommandReplayGuard, CryptoError, DeviceSigningKey, PairingPayload, VaultCrypto, VaultKey,
 };
-use crate::history::{DiskhoundEvent, EventType, HistoryError};
+use crate::format;
+use crate::history::{DiskhoundEvent, EventSeverity, EventType, HistoryError};
 use crate::metrics::DiskSnapshot;
 use crate::remote_client::{RemoteClientError, RemoteSyncClient};
 use crate::remote_models::{
@@ -27,7 +28,7 @@ use crate::remote_telemetry::{
     build_detail_bundle, build_push_quick_actions, build_snapshot_payload, default_host_name,
 };
 use crate::scanner::DirectoryDelta;
-use crate::watchdog::WatchdogService;
+use crate::watchdog::{WatchdogService, WatchdogTickResult};
 
 #[derive(Debug, Error)]
 pub enum RemoteSyncError {
@@ -474,9 +475,58 @@ impl RemoteSyncService {
             &creds.relay_token,
             &event_id,
             &event_blob,
-            &event.timestamp.to_rfc3339(),
+            &event
+                .timestamp
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             Some(&push_body_dto),
         )?;
         Ok(())
+    }
+
+    pub fn push_tick(&self, tick: &WatchdogTickResult, include_bundle: bool, force: bool) {
+        let _ = self.upload_heartbeat(
+            &tick.snapshot,
+            tick.level,
+            &tick.directory_deltas,
+            include_bundle,
+            force,
+        );
+        if tick.alert_decision.should_fire {
+            let sev = match tick.alert_decision.level {
+                DiskAlertLevel::Critical => EventSeverity::Critical,
+                DiskAlertLevel::Warning => EventSeverity::Warning,
+                DiskAlertLevel::Ok => EventSeverity::Info,
+            };
+            let interruption = if tick.alert_decision.level == DiskAlertLevel::Critical
+                && !tick.alert_decision.is_recovery
+            {
+                "time-sensitive"
+            } else {
+                "active"
+            };
+            let title = if tick.alert_decision.is_recovery {
+                "Disk headroom recovered".to_string()
+            } else {
+                format!("Disk headroom {}", tick.alert_decision.level.as_str())
+            };
+            let body = format!(
+                "{} hard-available on {}",
+                format::human(tick.snapshot.hard_available_bytes),
+                tick.snapshot.volume_path
+            );
+            let event = DiskhoundEvent {
+                id: 0,
+                timestamp: tick.snapshot.timestamp,
+                event_type: EventType::Alert,
+                severity: sev,
+                title: title.clone(),
+                summary: body.clone(),
+                payload_json: "{}".to_string(),
+            };
+            let _ = self.publish_event(&event, Some(&title), Some(&body), interruption);
+        }
+        if let Some(spike) = &tick.spike_event {
+            let _ = self.publish_event(spike, Some(&spike.title), Some(&spike.summary), "active");
+        }
     }
 }

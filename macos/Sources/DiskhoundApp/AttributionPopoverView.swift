@@ -171,6 +171,7 @@ extension AppState {
                 for entry in resp.added {
                     access.allow(entry.path)
                 }
+                syncDirectoryAccess(notifyDaemon: false)
                 await reloadFromDisk()
                 await notifyDaemonReload()
                 if !resp.added.isEmpty {
@@ -195,6 +196,7 @@ extension AppState {
         guard !next.watchedDirectories.contains(where: { DiskhoundPaths.canonicalWatchPath($0.path) == canon }) else { return }
         next.watchedDirectories.append(entry)
         access.allow(entry.path)
+        syncDirectoryAccess(notifyDaemon: false)
         saveConfig(next)
     }
 }

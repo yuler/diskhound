@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SwiftUI
 import AppKit
@@ -84,6 +85,10 @@ final class AppState {
     private var configWatcher: ConfigDirectoryWatcher?
     private var activeTask: Task<Void, Never>?
     private var wakeTask: Task<Void, Never>?
+    private var terminateObserver: NSObjectProtocol?
+    private var signalSources: [DispatchSourceSignal] = []
+    private var pendingWriteTask: Task<Void, Never>?
+    private var didShutdown = false
     private var lastRenderedDockGauge: DiskGaugeState?
 
     init() {
@@ -110,9 +115,24 @@ final class AppState {
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         requestNotificationPermissionIfBundled()
 
-        let supervisor = DaemonSupervisor(bridge: cli)
+        // Persist folder consent policy before starting the daemon so the first tick
+        // respects DirectoryAccess and does not scan unconsented TCC-protected folders.
+        access.persist(to: paths.configDirectory)
+
+        let supervisor = DaemonSupervisor(bridge: cli, paths: paths)
         self.daemonSupervisor = supervisor
         supervisor.start()
+
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.shutdown()
+            }
+        }
+        installTerminationSignalHandlers()
 
         let socket = DaemonSocketClient(paths: paths)
         self.daemonSocket = socket
@@ -140,7 +160,34 @@ final class AppState {
         Task { await bootstrap() }
     }
 
+    private func installTerminationSignalHandlers() {
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.shutdown()
+                    NSApp?.terminate(nil)
+                    exit(0)
+                }
+            }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
+
     func shutdown() {
+        guard !didShutdown else { return }
+        didShutdown = true
+        activeCleanupHandle?.terminate()
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+            self.terminateObserver = nil
+        }
+        for source in signalSources {
+            source.cancel()
+        }
+        signalSources.removeAll()
         socketTask?.cancel()
         socketTask = nil
         activeTask?.cancel()
@@ -251,30 +298,7 @@ final class AppState {
         paths.configDirectory
     }
 
-    var displayUnit: Double { capacityUnitMode == .binary ? 1_073_741_824 : 1_000_000_000 }
-    var unit: String { capacityUnitMode == .binary ? "GiB" : "GB" }
-
-    func formatHuman(_ bytes: Int64) -> String { format(bytes, compact: false) }
-    func formatCompact(_ bytes: Int64) -> String { format(bytes, compact: true) }
-    func formatSignedDelta(_ bytes: Int64) -> String {
-        (bytes > 0 ? "+" : "") + formatHuman(bytes)
-    }
-
-    private func format(_ bytes: Int64, compact: Bool) -> String {
-        let binary = capacityUnitMode == .binary
-        let base = binary ? 1024.0 : 1000.0
-        var value = Double(bytes)
-        var prefix = ""
-        for next in ["K", "M", "G", "T", "P", "E"] where abs(value) >= base {
-            value /= base
-            prefix = next
-        }
-        if prefix.isEmpty { return "\(bytes) B" }
-        let suffix = prefix + (binary ? "i" : "")
-        let number = String(format: abs(value) >= 100 ? "%.0f" : "%.1f", value)
-        return number + (compact ? suffix : " " + suffix + "B")
-    }
-
+    // Capacity formatting helpers live in AppLifecycle.swift.
     private static let minRescanInterval: TimeInterval = 15
     private var isSamplingInFlight = false
     private var pendingForceScan = false
@@ -323,11 +347,18 @@ final class AppState {
         }
         do {
             if forceDirectories {
-                let scan = try await cli.runJSON(["scan", "--json"], as: ScanResponse.self)
-                self.snapshot = scan.snapshot
-                self.level = scan.level
-                if let spike = scan.spikeEvent, config.localNotificationsEnabled {
-                    Self.makeLocalNotifier()?(spike.title, spike.summary)
+                if let daemonSocket,
+                   let data = try? await daemonSocket.sendCommand("scan", timeoutSeconds: 60),
+                   let scan = try? CLIJSONCoding.makeDecoder().decode(ScanResponse.self, from: data) {
+                    self.snapshot = scan.snapshot
+                    self.level = scan.level
+                } else {
+                    let scan = try await cli.runJSON(["scan", "--json"], as: ScanResponse.self)
+                    self.snapshot = scan.snapshot
+                    self.level = scan.level
+                    if let spike = scan.spikeEvent, config.localNotificationsEnabled {
+                        Self.makeLocalNotifier()?(spike.title, spike.summary)
+                    }
                 }
             }
             await refreshStatus()
@@ -396,7 +427,23 @@ final class AppState {
         return Array(available.sorted { $0.hasBaseline && !$1.hasBaseline }.prefix(3))
     }
 
-    func saveConfig(_ newConfig: DiskhoundConfig) {
+    @discardableResult
+    func enqueueWrite(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = pendingWriteTask
+        let task = Task { @MainActor in
+            await previous?.value
+            await operation()
+        }
+        pendingWriteTask = task
+        return task
+    }
+
+    func flushPendingWrites() async {
+        await pendingWriteTask?.value
+    }
+
+    @discardableResult
+    func saveConfig(_ newConfig: DiskhoundConfig) -> Task<Void, Never> {
         let watchedChanged = config.watchedDirectories != newConfig.watchedDirectories
         self.config = newConfig
         if let snap = snapshot {
@@ -408,14 +455,15 @@ final class AppState {
         }
         updateDockIcon()
 
-        Task {
+        return enqueueWrite { [weak self] in
+            guard let self else { return }
             do {
                 let data = try CLIJSONCoding.makeEncoder().encode(newConfig)
-                _ = try await cli.run(["config", "--set-json", "--json"], stdin: data)
+                _ = try await self.cli.run(["config", "--set-json", "--json"], stdin: data)
                 self.lastError = nil
-                await notifyDaemonReload()
+                await self.notifyDaemonReload()
                 if watchedChanged {
-                    await scanNow(forceDirectories: true, userInitiated: false)
+                    await self.scanNow(forceDirectories: true, userInitiated: false)
                 }
             } catch {
                 self.lastError = error.localizedDescription

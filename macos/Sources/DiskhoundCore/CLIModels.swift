@@ -249,7 +249,7 @@ public struct ConfigResponse: Sendable, Codable, Equatable {
 
 public struct CleanupItemResponse: Sendable, Codable, Equatable {
     public let recipe: CleanupRecipe
-    public let estimatedBytes: Int64
+    public let estimatedBytes: Int64?
 }
 
 public struct CleanRunResponse: Sendable, Codable, Equatable {

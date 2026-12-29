@@ -10,11 +10,11 @@ public enum CleanupEstimate: Sendable, Equatable {
     case unknown
     case bytes(Int64)
 
-    public init(recipe: CleanupRecipe, estimatedBytes: Int64) {
-        if recipe.targetPaths.isEmpty {
-            self = .unknown
-        } else {
+    public init(estimatedBytes: Int64?) {
+        if let estimatedBytes {
             self = .bytes(estimatedBytes)
+        } else {
+            self = .unknown
         }
     }
 }

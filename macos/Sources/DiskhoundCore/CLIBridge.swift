@@ -26,8 +26,15 @@ public final class CLIProcessHandle: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
     private var terminated = false
+    private var finished = false
 
     public init() {}
+
+    public var isTerminated: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return terminated
+    }
 
     func attach(_ process: Process) {
         lock.lock()
@@ -41,6 +48,7 @@ public final class CLIProcessHandle: @unchecked Sendable {
 
     func detach() {
         lock.lock()
+        self.finished = true
         self.process = nil
         lock.unlock()
     }
@@ -48,11 +56,16 @@ public final class CLIProcessHandle: @unchecked Sendable {
     @discardableResult
     public func terminate() -> Bool {
         lock.lock()
+        guard !finished && !terminated else {
+            lock.unlock()
+            return false
+        }
         terminated = true
         let proc = process
         lock.unlock()
-        guard let proc, proc.isRunning else { return false }
-        proc.terminate()
+        if let proc, proc.isRunning {
+            proc.terminate()
+        }
         return true
     }
 }
@@ -172,9 +185,16 @@ public final class CLIBridge: Sendable {
                     process.standardInput = FileHandle.nullDevice
                 }
 
+                if handle?.isTerminated == true {
+                    handle?.detach()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+
                 do {
                     try process.run()
                 } catch {
+                    handle?.detach()
                     continuation.resume(throwing: CLIBridgeError.launchFailed(error.localizedDescription))
                     return
                 }
