@@ -75,7 +75,7 @@ The official relay runs on Cloudflare Workers with D1 (SQLite) and a hibernatabl
    bunx wrangler secret put APNS_TEAM_ID
    bunx wrangler secret put APNS_KEY_P8
    ```
-4. Uncomment the `routes` block in `relay/wrangler.toml` for your custom domain (e.g. `relay.diskhound.yuler.dev`) and deploy:
+4. Update the `routes` block in `relay/wrangler.toml` for your custom domain (e.g. `relay.diskhound.yuler.dev`) and deploy:
    ```bash
    bunx wrangler deploy
    ```
