@@ -44,7 +44,7 @@ jobs:
           swift build -c release --arch arm64 --arch x86_64
           PRODUCTS="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          DISKHOUND_BUILD_VERSION="${{ steps.plan.outputs.version }}" \
+          DISKHOUND_VERSION="${{ steps.plan.outputs.version }}" \
             cargo build --release --manifest-path ../cli/Cargo.toml \
             --target aarch64-apple-darwin --target x86_64-apple-darwin
           lipo -create \

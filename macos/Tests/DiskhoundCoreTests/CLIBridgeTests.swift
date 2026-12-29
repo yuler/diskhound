@@ -64,18 +64,30 @@ final class CLIBridgeTests: XCTestCase {
     }
 
     func testDaemonSupervisorHeuristics() {
-        XCTAssertTrue(DaemonSupervisor.isAlreadyRunningTermination(exitCode: 2, stderr: ""))
+        XCTAssertTrue(DaemonSupervisor.isAlreadyRunningTermination(exitCode: 75, stderr: ""))
         XCTAssertTrue(DaemonSupervisor.isAlreadyRunningTermination(
             exitCode: 1,
             stderr: "error: another diskhound daemon is already running (pid 123)"
         ))
+        // Clap uses exit code 2 for CLI usage errors; it must not be treated as externalDaemon.
+        XCTAssertFalse(DaemonSupervisor.isAlreadyRunningTermination(exitCode: 2, stderr: "error: unexpected argument"))
         XCTAssertFalse(DaemonSupervisor.isAlreadyRunningTermination(exitCode: 1, stderr: "io error"))
+
+        XCTAssertFalse(DaemonSupervisor.shouldResetBackoff(uptime: 0.5))
+        XCTAssertTrue(DaemonSupervisor.shouldResetBackoff(uptime: DaemonSupervisor.healthyUptimeSeconds))
 
         XCTAssertEqual(DaemonSupervisor.backoffDelay(forAttempt: 1), 1.0)
         XCTAssertEqual(DaemonSupervisor.backoffDelay(forAttempt: 2), 2.0)
         XCTAssertEqual(DaemonSupervisor.backoffDelay(forAttempt: 3), 4.0)
         XCTAssertEqual(DaemonSupervisor.backoffDelay(forAttempt: 4), 8.0)
         XCTAssertEqual(DaemonSupervisor.backoffDelay(forAttempt: 5), 15.0)
+    }
+
+    func testProcessHandlePreLaunchTerminateReturnsTrue() {
+        let handle = CLIProcessHandle()
+        XCTAssertTrue(handle.terminate())
+        XCTAssertTrue(handle.isTerminated)
+        XCTAssertFalse(handle.terminate())
     }
 
     func testDecodeRustStatusAndConfigJSON() throws {
@@ -214,5 +226,75 @@ final class CLIBridgeTests: XCTestCase {
 
         XCTAssertNil(DaemonSocketClient.parseEventLine("not json"))
         XCTAssertNil(DaemonSocketClient.parseEventLine(#"{"event":"unknown"}"#))
+    }
+
+    func testRealCLIBinaryContracts() async throws {
+        let envPath = ProcessInfo.processInfo.environment["DISKHOUND_CLI_PATH"]
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        let repoFallback = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // DiskhoundCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // macos
+            .deletingLastPathComponent() // repo root
+            .appendingPathComponent("cli/target/debug/diskhound")
+            .standardizedFileURL
+            .path
+
+        let binaryPath: String? = [envPath, repoFallback].compactMap { $0 }.first {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }
+        guard let binaryPath else {
+            throw XCTSkip("Rust diskhound binary not built; run `cargo build --manifest-path cli/Cargo.toml`")
+        }
+
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dh-contract-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        let configDir = tmpRoot.appendingPathComponent("config", isDirectory: true)
+        let dataDir = tmpRoot.appendingPathComponent("data", isDirectory: true)
+        let runDir = tmpRoot.appendingPathComponent("run", isDirectory: true)
+        let bridge = CLIBridge(
+            binaryURL: URL(fileURLWithPath: binaryPath),
+            environment: [
+                "DISKHOUND_CONFIG_DIR": configDir.path,
+                "DISKHOUND_DATA_DIR": dataDir.path,
+                "DISKHOUND_RUNTIME_DIR": runDir.path,
+            ]
+        )
+
+        let cfgResp = try await bridge.runJSON(["config", "--json"], as: ConfigResponse.self)
+        XCTAssertEqual(cfgResp.config.volumePath, "/")
+
+        let statusResp = try await bridge.runJSON(["status", "--json"], as: StatusResponse.self)
+        XCTAssertGreaterThan(statusResp.snapshot.totalBytes, 0)
+
+        let cleanList = try await bridge.runJSON(["clean", "--json"], as: [CleanupItemResponse].self)
+        XCTAssertFalse(cleanList.isEmpty)
+        // Listing without --estimate must not walk target paths.
+        XCTAssertTrue(cleanList.allSatisfy { $0.estimatedBytes == nil })
+
+        let cleanEst = try await bridge.runJSON(["clean", "--estimate", "--json"], as: [CleanupItemResponse].self)
+        if let pnpm = cleanEst.first(where: { $0.recipe.id == "pnpm-store-prune" }) {
+            XCTAssertNil(pnpm.estimatedBytes)
+        }
+        if let docker = cleanEst.first(where: { $0.recipe.id == "docker-prune" }) {
+            XCTAssertNil(docker.estimatedBytes)
+        }
+
+        let presets = try await bridge.runJSON(["watch", "presets", "list", "--json"], as: [WatchPreset].self)
+        XCTAssertFalse(presets.isEmpty)
+
+        let remoteStatus = try await bridge.runJSON(["remote", "status", "--json"], as: RemoteStatusResponse.self)
+        XCTAssertFalse(remoteStatus.paired)
+
+        struct SkillInstallResp: Decodable, Sendable { let installedPath: String }
+        let skillTarget = tmpRoot.appendingPathComponent("skill", isDirectory: true)
+        let skillResp = try await bridge.runJSON(
+            ["skill", "install", "--target", skillTarget.path, "--json"],
+            as: SkillInstallResp.self
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: skillResp.installedPath))
     }
 }

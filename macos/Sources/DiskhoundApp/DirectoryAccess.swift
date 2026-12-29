@@ -25,9 +25,28 @@ struct DirectoryAccess {
     func skipped(_ path: String) -> Bool { choices[canonical(path)] == false }
     mutating func allow(_ path: String) { choices[canonical(path)] = true }
     mutating func skip(_ path: String) { choices[canonical(path)] = false }
+
+    func persist(to configDirectory: URL) {
+        struct PolicyPayload: Encodable {
+            let enforceProtectedDefaults: Bool
+            let choices: [String: Bool]
+        }
+        let payload = PolicyPayload(enforceProtectedDefaults: true, choices: choices)
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        try? FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        let url = configDirectory.appendingPathComponent("directory-access.json")
+        try? data.write(to: url, options: .atomic)
+    }
 }
 
 extension AppState {
+    func syncDirectoryAccess(notifyDaemon: Bool = true) {
+        access.persist(to: paths.configDirectory)
+        if notifyDaemon {
+            Task { await notifyDaemonReload() }
+        }
+    }
+
     nonisolated static func canReadDirectory(at rawPath: String) -> Bool {
         let path = DiskhoundPaths.expandTilde(rawPath)
         guard let directory = opendir(path) else { return false }
@@ -67,6 +86,7 @@ extension AppState {
 
     func skipFolder(_ folder: WatchedDirectory) {
         access.skip(folder.path)
+        syncDirectoryAccess()
         clearDeniedStatus(for: folder.id)
         access.prompt = nil
     }
@@ -215,6 +235,7 @@ struct DirectoryAccessPanel: View {
 
                     Button(l.t("Restart Diskhound", "重启 Diskhound")) {
                         appState.access.allow(folder.path)
+                        appState.syncDirectoryAccess(notifyDaemon: false)
                         appState.access.prompt = nil
                         appState.relaunchApp()
                     }
@@ -242,6 +263,7 @@ struct DirectoryAccessPanel: View {
         checking = true
         stillDenied = false
         appState.access.allow(folder.path)
+        appState.syncDirectoryAccess()
         let granted = await appState.requestAccess(to: folder)
         checking = false
         if granted {

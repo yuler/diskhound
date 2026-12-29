@@ -22,6 +22,30 @@ enum AppLifecycle {
 }
 
 extension AppState {
+    var displayUnit: Double { capacityUnitMode == .binary ? 1_073_741_824 : 1_000_000_000 }
+    var unit: String { capacityUnitMode == .binary ? "GiB" : "GB" }
+
+    func formatHuman(_ bytes: Int64) -> String { format(bytes, compact: false) }
+    func formatCompact(_ bytes: Int64) -> String { format(bytes, compact: true) }
+    func formatSignedDelta(_ bytes: Int64) -> String {
+        (bytes > 0 ? "+" : "") + formatHuman(bytes)
+    }
+
+    private func format(_ bytes: Int64, compact: Bool) -> String {
+        let binary = capacityUnitMode == .binary
+        let base = binary ? 1024.0 : 1000.0
+        var value = Double(bytes)
+        var prefix = ""
+        for next in ["K", "M", "G", "T", "P", "E"] where abs(value) >= base {
+            value /= base
+            prefix = next
+        }
+        if prefix.isEmpty { return "\(bytes) B" }
+        let suffix = prefix + (binary ? "i" : "")
+        let number = String(format: abs(value) >= 100 ? "%.0f" : "%.1f", value)
+        return number + (compact ? suffix : " " + suffix + "B")
+    }
+
     func relaunchApp() {
         guard !isRelaunching, running == nil else { return }
         let bundle = Bundle.main.bundleURL
@@ -79,6 +103,7 @@ extension AppState {
 
     func sendTestAlert() async {
         testAlertStatus = l10n.t("Sending...", "发送中...")
+        await flushPendingWrites()
         if config.localNotificationsEnabled && Bundle.main.bundleIdentifier != nil {
             await refreshNotificationStatus()
             if notificationAuthStatus == .notDetermined {

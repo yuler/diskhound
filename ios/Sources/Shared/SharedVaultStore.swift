@@ -10,7 +10,7 @@ public enum DiskhoundSharedConstants {
     public static let keychainService = "dev.yuler.diskhound.vault"
     public static let keychainAccount = "ios-vault-credentials"
     public static let keychainAccessGroupSuffix = "dev.yuler.diskhound"
-    public static let officialRelayURL = "https://relay.diskhound.dev"
+    public static let officialRelayURL = "https://relay.diskhound.yuler.dev"
     public static let cacheFileName = "vault-state-cache.json"
 }
 

@@ -146,6 +146,11 @@ public final class DaemonSocketClient: Sendable {
         }
     }
 
+    /// Sends a synchronous ping over `daemon.sock` and returns true if the daemon responds.
+    public func pingSync(timeoutSeconds: Int = 2) -> Bool {
+        (try? Self.sendCommandSync(path: socketPath, command: "ping", timeoutSeconds: timeoutSeconds)) != nil
+    }
+
     /// Streams NDJSON events from `daemon.sock`, automatically reconnecting with backoff.
     public func events() -> AsyncStream<DaemonEvent> {
         let path = socketPath
@@ -208,6 +213,30 @@ public final class DaemonSocketClient: Sendable {
                     guard control.setFD(fd) else {
                         Darwin.close(fd)
                         break
+                    }
+
+                    // Explicit subscribe handshake so the daemon subscribes immediately
+                    // and replays any alerts emitted before the app connected.
+                    let subscribeBytes = Array("{\"cmd\":\"subscribe\"}\n".utf8)
+                    var subWritten = 0
+                    var subFailed = false
+                    while subWritten < subscribeBytes.count {
+                        let n = subscribeBytes.withUnsafeBytes { rawBuf -> ssize_t in
+                            guard let base = rawBuf.baseAddress else { return -1 }
+                            return Darwin.write(fd, base.advanced(by: subWritten), subscribeBytes.count - subWritten)
+                        }
+                        if n < 0 {
+                            if errno == EINTR { continue }
+                            subFailed = true
+                            break
+                        }
+                        subWritten += n
+                    }
+                    if subFailed {
+                        control.clearFD(fd)
+                        Darwin.close(fd)
+                        if !control.isCancelled { usleep(backoffMs) }
+                        continue
                     }
 
                     backoffMs = 500_000

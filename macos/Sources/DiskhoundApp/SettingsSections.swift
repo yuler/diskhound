@@ -129,6 +129,7 @@ extension SettingsView {
         let folder = WatchedDirectory(label: url.lastPathComponent, path: url.path)
         next.watchedDirectories.append(folder)
         appState.access.allow(folder.path)
+        appState.syncDirectoryAccess(notifyDaemon: false)
         appState.saveConfig(next)
     }
 
@@ -262,8 +263,10 @@ struct AlertsSettingsSection: View {
                 .disabled(!hasUnsavedChanges)
 
                 Button(l.t("Send test", "发送测试")) {
-                    if hasUnsavedChanges { saveChannels() }
-                    Task { await appState.sendTestAlert() }
+                    Task {
+                        if hasUnsavedChanges { await saveChannels().value }
+                        await appState.sendTestAlert()
+                    }
                 }
                 .buttonStyle(VercelButtonStyle())
 
@@ -294,15 +297,17 @@ struct AlertsSettingsSection: View {
         }
     }
 
-    private func saveChannels() {
+    @discardableResult
+    private func saveChannels() -> Task<Void, Never> {
         var next = appState.config
         next.alertCommand = command
         next.alertWebhookURL = webhook
-        appState.saveConfig(next)
+        let saveTask = appState.saveConfig(next)
         savedHint = true
         Task {
             try? await Task.sleep(for: .seconds(2))
             savedHint = false
         }
+        return saveTask
     }
 }
