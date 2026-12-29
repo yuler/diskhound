@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 products="${1:?build products required}"
+cli_bin="${2:-}"
 : "${SPARKLE_BIN:?}"
 temp="$(mktemp -d /tmp/dh-fixture.XXXXXX)"
 trap 'rm -rf "$temp"' EXIT
@@ -14,7 +15,7 @@ umask 022
 mkdir "$temp/archives" "$temp/out"
 for n in 1 2; do
   export VERSION="0.1.$n" BUILD_NUMBER="34000$n"
-  bash ../scripts/macos-bundle.sh "$products" "$temp/Diskhound.app" release
+  bash ../scripts/macos-bundle.sh "$products" "$temp/Diskhound.app" release "$cli_bin"
   codesign -fs - --deep "$temp/Diskhound.app"
   ditto -c -k --sequesterRsrc --keepParent "$temp/Diskhound.app" "$temp/archives/Diskhound-$VERSION.zip"
 done

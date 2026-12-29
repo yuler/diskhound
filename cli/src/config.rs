@@ -1,9 +1,12 @@
 // ConfigStore TOML load/save and watch management live in `cli/src/config_store.rs`.
+use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::paths::{expand_tilde, normalize_path};
 use crate::presets::{default_cleanup_recipes, default_watched_directories};
 
 pub use crate::config_store::ConfigStore;
@@ -12,6 +15,60 @@ pub use crate::config_store::ConfigStore;
 pub enum ConfigError {
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
+    #[error("invalid TOML in {path}: {message}")]
+    Parse { path: String, message: String },
+}
+
+/// Persisted folder consent policy synced from the macOS app's DirectoryAccess gate.
+/// When absent (e.g. standalone CLI usage), `enforce_protected_defaults` is `false`
+/// and all configured watched directories are included.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryAccessPolicy {
+    #[serde(default)]
+    pub enforce_protected_defaults: bool,
+    #[serde(default)]
+    pub choices: HashMap<String, bool>,
+}
+
+impl DirectoryAccessPolicy {
+    fn canonical(path: &str) -> String {
+        normalize_path(Path::new(&expand_tilde(path)))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    pub fn includes(&self, path: &str) -> bool {
+        let key = Self::canonical(path);
+        if let Some(&choice) = self.choices.get(&key) {
+            return choice;
+        }
+        for (raw_key, &choice) in &self.choices {
+            let root = Self::canonical(raw_key);
+            if key == root {
+                return choice;
+            }
+            if !choice && key.starts_with(&format!("{root}/")) {
+                return false;
+            }
+        }
+        if !self.enforce_protected_defaults {
+            return true;
+        }
+        !["~/Downloads", "~/Desktop", "~/Documents", "~/.Trash"]
+            .iter()
+            .any(|protected| {
+                let root = Self::canonical(protected);
+                key == root || key.starts_with(&format!("{root}/"))
+            })
+    }
+
+    pub fn filter_watched(&self, dirs: &[WatchedDirectory]) -> Vec<WatchedDirectory> {
+        dirs.iter()
+            .filter(|d| self.includes(&d.path))
+            .cloned()
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

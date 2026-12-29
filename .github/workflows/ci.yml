@@ -56,7 +56,12 @@ jobs:
       - name: Swift version
         run: swift --version
 
+      - name: Build Rust CLI for tests and app bundle
+        run: cargo build --manifest-path ../cli/Cargo.toml
+
       - name: Run Swift tests
+        env:
+          DISKHOUND_CLI_PATH: ${{ github.workspace }}/cli/target/debug/diskhound
         run: swift test
 
       - name: Build Swift targets
@@ -66,7 +71,7 @@ jobs:
         run: |
           tools=$(find .build/artifacts -name generate_appcast -type f -print -quit)
           test -x "$tools"
-          SPARKLE_BIN="$(dirname "$tools")" bash ../scripts/release/smoke.sh "$(swift build --show-bin-path)"
+          SPARKLE_BIN="$(dirname "$tools")" bash ../scripts/release/smoke.sh "$(swift build --show-bin-path)" "../cli/target/debug/diskhound"
 
   website:
     name: Website (typecheck & build)

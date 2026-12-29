@@ -71,11 +71,21 @@ pub enum Commands {
         run_id: Option<String>,
         #[arg(long = "dry-run")]
         dry_run_id: Option<String>,
+        /// Compute reclaimable space estimates for listed recipes
+        #[arg(long)]
+        estimate: bool,
+        /// Replace cleanup.toml from a JSON array of CleanupRecipe on stdin
+        #[arg(long = "save-json")]
+        save_json: bool,
     },
     /// Send a test alert through configured hook/webhook
     TestAlert,
     /// Show paths and active settings
-    Config,
+    Config {
+        /// Save config.toml from a JSON DiskhoundConfig object on stdin
+        #[arg(long = "set-json")]
+        set_json: bool,
+    },
     /// Run or inspect the background watchdog daemon
     Daemon {
         #[command(subcommand)]
@@ -99,6 +109,11 @@ pub enum Commands {
     Remote {
         #[command(subcommand)]
         action: Option<RemoteAction>,
+    },
+    /// Install the embedded diskhound Agent Skill
+    Skill {
+        #[command(subcommand)]
+        action: Option<SkillAction>,
     },
     /// Print version
     Version,
@@ -140,9 +155,23 @@ pub enum PresetAction {
 #[derive(Debug, Subcommand)]
 pub enum DaemonAction {
     /// Run the daemon in the foreground
-    Run,
+    Run {
+        /// Exit cleanly if this parent PID disappears
+        #[arg(long = "parent-pid")]
+        parent_pid: Option<u32>,
+    },
     /// Show whether the daemon is running and socket status
     Status,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillAction {
+    /// Install the diskhound Agent Skill (SKILL.md)
+    Install {
+        /// Target directory (defaults to ~/.agents/skills/diskhound)
+        #[arg(long)]
+        target: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -165,6 +194,9 @@ pub enum RemoteAction {
     Deny { recipe_id: String },
     /// Revoke this host, clear local credentials, and disable remote sync
     Unpair,
+    /// Mint a fresh pairing URI for an already-paired vault
+    #[command(name = "pair-uri")]
+    PairUri,
 }
 
 pub fn run() -> i32 {
@@ -180,6 +212,12 @@ pub fn run() -> i32 {
     if let Some(Commands::Daemon { action }) = cli.command {
         return match cli_commands::run_daemon(paths, action, cli.json) {
             Ok(()) => 0,
+            Err(crate::daemon::DaemonError::AlreadyRunning { pid, lock_path }) => {
+                eprintln!(
+                    "error: another diskhound daemon is already running (pid {pid}, lock {lock_path})"
+                );
+                75
+            }
             Err(e) => {
                 eprintln!("error: {e}");
                 1
@@ -210,11 +248,21 @@ pub fn run() -> i32 {
             hours,
             limit,
         } => cli_commands::run_logs(&service, event_type.as_deref(), hours, limit, cli.json),
-        Commands::Clean { run_id, dry_run_id } => {
-            cli_commands::run_clean(&service, run_id.as_deref(), dry_run_id.as_deref(), cli.json)
-        }
+        Commands::Clean {
+            run_id,
+            dry_run_id,
+            estimate,
+            save_json,
+        } => cli_commands::run_clean(
+            &service,
+            run_id.as_deref(),
+            dry_run_id.as_deref(),
+            estimate,
+            save_json,
+            cli.json,
+        ),
         Commands::TestAlert => cli_commands::run_test_alert(&service, cli.json),
-        Commands::Config => cli_commands::run_config(&service, cli.json),
+        Commands::Config { set_json } => cli_commands::run_config(&service, set_json, cli.json),
         Commands::Pair {
             init,
             relay_url,
@@ -222,6 +270,7 @@ pub fn run() -> i32 {
             uri,
         } => cli_remote::run_pair(service, init, uri, relay_url, name, cli.json),
         Commands::Remote { action } => cli_remote::run_remote(service, action, cli.json),
+        Commands::Skill { action } => cli_commands::run_skill(action, cli.json),
         Commands::Daemon { .. } | Commands::Version => Ok(()),
     };
 

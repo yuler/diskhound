@@ -15,7 +15,7 @@ use crate::metrics::DiskMetrics;
 use crate::paths::DiskhoundPaths;
 use crate::watchdog::WatchdogService;
 
-pub use crate::cli_ops::{run_clean, run_config, run_logs, run_test_alert, run_watch};
+pub use crate::cli_ops::{run_clean, run_config, run_logs, run_skill, run_test_alert, run_watch};
 
 pub(crate) fn print_json<T: Serialize>(value: &T) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
@@ -24,14 +24,18 @@ pub(crate) fn print_json<T: Serialize>(value: &T) -> Result<(), String> {
 }
 
 pub fn run_status(service: &WatchdogService, json: bool) -> Result<(), String> {
-    let config = service.config_store.load_config();
+    let config = service
+        .config_store
+        .try_load_config()
+        .map_err(|e| e.to_string())?;
     let snap = DiskMetrics::sample(&config.volume_path, false).map_err(|e| e.to_string())?;
     let level = AlertEvaluator::classify(
         snap.hard_available_gb(),
         config.warning_gb,
         config.critical_gb,
     );
-    let deltas = service.current_deltas(&config.watched_directories);
+    let watched = service.allowed_watched_directories(&config, None);
+    let deltas = service.current_deltas(&watched);
 
     if json {
         #[derive(Serialize)]
@@ -116,6 +120,55 @@ pub fn run_status(service: &WatchdogService, json: bool) -> Result<(), String> {
 }
 
 pub fn run_scan(service: &WatchdogService, json: bool) -> Result<(), String> {
+    let sock_path = service.config_store.paths.daemon_sock();
+    if sock_path.exists() {
+        if let Ok(line) = daemon::send_socket_command_with_timeout(
+            &sock_path,
+            r#"{"cmd":"scan"}"#,
+            std::time::Duration::from_secs(60),
+        ) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                    #[derive(serde::Deserialize, Serialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct DaemonScanPayload {
+                        level: crate::alerts::DiskAlertLevel,
+                        snapshot: crate::metrics::DiskSnapshot,
+                        directory_count: usize,
+                        spike_event: Option<DiskhoundEvent>,
+                    }
+                    if let Ok(payload) = serde_json::from_value::<DaemonScanPayload>(val) {
+                        if json {
+                            return print_json(&payload);
+                        }
+                        println!("Scan complete [{}]", payload.level.as_str().to_uppercase());
+                        println!(
+                            "  Hard Available : {}",
+                            format::human(payload.snapshot.hard_available_bytes)
+                        );
+                        println!(
+                            "  APFS Purgeable : {}",
+                            format::human(payload.snapshot.purgeable_bytes)
+                        );
+                        println!(
+                            "  VM Swap        : {} / {}",
+                            format::human(payload.snapshot.vm_swap_used_bytes),
+                            format::human(payload.snapshot.vm_swap_total_bytes)
+                        );
+                        println!(
+                            "  Directories    : {} existing scanned",
+                            payload.directory_count
+                        );
+                        if let Some(spike) = &payload.spike_event {
+                            println!("  Spike Detected : {} — {}", spike.title, spike.summary);
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
     let result = service
         .perform_tick(true, true)
         .map_err(|e| e.to_string())?;
@@ -234,14 +287,18 @@ pub fn run_diagnose(
         ));
     };
 
-    let config = service.config_store.load_config();
+    let config = service
+        .config_store
+        .try_load_config()
+        .map_err(|e| e.to_string())?;
     let snapshot = DiskMetrics::sample(&config.volume_path, true).map_err(|e| e.to_string())?;
-    let extra_roots: Vec<String> = config
-        .watched_directories
-        .iter()
-        .map(|d| d.path.clone())
+    let access = service.config_store.load_directory_access();
+    let extra_roots: Vec<String> = service
+        .allowed_watched_directories(&config, None)
+        .into_iter()
+        .map(|d| d.path)
         .collect();
-    let report = AttributionScanner::diagnose(
+    let report = AttributionScanner::diagnose_with_access(
         hours,
         scope,
         &extra_roots,
@@ -249,6 +306,7 @@ pub fn run_diagnose(
         Some(snapshot),
         &config.volume_path,
         Utc::now(),
+        Some(&access),
     );
 
     if json {
@@ -315,13 +373,14 @@ pub fn run_daemon(
     paths: DiskhoundPaths,
     action: Option<DaemonAction>,
     json: bool,
-) -> Result<(), String> {
-    match action.unwrap_or(DaemonAction::Run) {
-        DaemonAction::Run => daemon::run_daemon(paths).map_err(|e| e.to_string()),
+) -> Result<(), daemon::DaemonError> {
+    match action.unwrap_or(DaemonAction::Run { parent_pid: None }) {
+        DaemonAction::Run { parent_pid } => daemon::run_daemon(paths, parent_pid),
         DaemonAction::Status => {
             let st = daemon::daemon_status(&paths);
             if json {
-                return print_json(&st);
+                return print_json(&st)
+                    .map_err(|e| daemon::DaemonError::Io(std::io::Error::other(e)));
             }
             println!(
                 "Daemon       : {}",

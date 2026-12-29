@@ -6,6 +6,35 @@ public enum CleanupRisk: String, Sendable, Codable, CaseIterable {
     case caution
 }
 
+public enum CleanupEstimate: Sendable, Equatable {
+    case unknown
+    case bytes(Int64)
+
+    public init(estimatedBytes: Int64?) {
+        if let estimatedBytes {
+            self = .bytes(estimatedBytes)
+        } else {
+            self = .unknown
+        }
+    }
+}
+
+public struct CleanupRunResult: Sendable, Codable, Equatable {
+    public let exitCode: Int32
+    public let stdout: String
+    public let stderr: String
+    public let durationSeconds: Double
+
+    public var succeeded: Bool { exitCode == 0 }
+
+    public init(exitCode: Int32, stdout: String, stderr: String, durationSeconds: Double) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.durationSeconds = durationSeconds
+    }
+}
+
 public struct CleanupRecipe: Sendable, Codable, Equatable, Identifiable {
     public var id: String
     public var name: String

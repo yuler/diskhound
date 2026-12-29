@@ -3,8 +3,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use uuid::Uuid;
+
 use crate::config::{
-    CleanupRecipe, CleanupRisk, ConfigError, DiskhoundConfig, WatchKind, WatchedDirectory,
+    CleanupRecipe, CleanupRisk, ConfigError, DirectoryAccessPolicy, DiskhoundConfig, WatchKind,
+    WatchedDirectory,
 };
 use crate::paths::{expand_tilde, normalize_path, DiskhoundPaths};
 use crate::presets::{
@@ -34,12 +37,21 @@ impl ConfigStore {
     }
 
     pub fn load_config(&self) -> DiskhoundConfig {
-        let Ok(text) = fs::read_to_string(self.paths.config_file()) else {
-            return DiskhoundConfig::default();
-        };
-        let Ok(doc) = text.parse::<toml::Table>() else {
-            return DiskhoundConfig::default();
-        };
+        self.try_load_config().unwrap_or_default()
+    }
+
+    pub fn try_load_config(&self) -> Result<DiskhoundConfig, ConfigError> {
+        let path = self.paths.config_file();
+        if !path.exists() {
+            return Ok(DiskhoundConfig::default());
+        }
+        let text = fs::read_to_string(&path)?;
+        let doc = text
+            .parse::<toml::Table>()
+            .map_err(|e| ConfigError::Parse {
+                path: path.to_string_lossy().into_owned(),
+                message: e.to_string(),
+            })?;
         let mut cfg = DiskhoundConfig::default();
 
         if let Some(general) = doc.get("general").and_then(|v| v.as_table()) {
@@ -166,10 +178,28 @@ impl ConfigStore {
             cfg.watched_directories = default_watched_directories();
         }
 
-        cfg
+        Ok(cfg)
+    }
+
+    pub fn load_directory_access(&self) -> DirectoryAccessPolicy {
+        let path = self.paths.directory_access_file();
+        let Ok(text) = fs::read_to_string(&path) else {
+            return DirectoryAccessPolicy::default();
+        };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn save_directory_access(&self, policy: &DirectoryAccessPolicy) -> Result<(), ConfigError> {
+        self.paths.ensure_directories_exist()?;
+        let text = serde_json::to_string_pretty(policy)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        atomic_write(&self.paths.directory_access_file(), &text)?;
+        Ok(())
     }
 
     pub fn save_config(&self, cfg: &DiskhoundConfig) -> Result<(), ConfigError> {
+        // Never replace a file the user may still want to repair.
+        self.try_load_config()?;
         self.paths.ensure_directories_exist()?;
         let mut lines = vec![
             "# diskhound configuration".to_string(),
@@ -263,7 +293,7 @@ impl ConfigStore {
         }
         self.paths.ensure_directories_exist()?;
         let text = fs::read_to_string(&legacy_file)?;
-        let parsed = parse_recipes(&text);
+        let parsed = parse_recipes(&text, &legacy_file)?;
         self.save_recipes(&parsed)?;
         let backup = self.paths.config_dir.join("recipes.toml.bak");
         let _ = fs::remove_file(&backup);
@@ -272,17 +302,24 @@ impl ConfigStore {
     }
 
     pub fn load_recipes(&self) -> Vec<CleanupRecipe> {
+        self.try_load_recipes().unwrap_or_default()
+    }
+
+    pub fn try_load_recipes(&self) -> Result<Vec<CleanupRecipe>, ConfigError> {
         let _ = self.migrate_legacy_recipes_if_needed();
-        if !self.paths.cleanup_file().exists() {
-            return default_cleanup_recipes();
+        let path = self.paths.cleanup_file();
+        if !path.exists() {
+            return Ok(default_cleanup_recipes());
         }
-        let Ok(text) = fs::read_to_string(self.paths.cleanup_file()) else {
-            return Vec::new();
-        };
-        parse_recipes(&text)
+        let text = fs::read_to_string(&path)?;
+        parse_recipes(&text, &path)
     }
 
     pub fn save_recipes(&self, recipes: &[CleanupRecipe]) -> Result<(), ConfigError> {
+        let path = self.paths.cleanup_file();
+        if path.exists() {
+            parse_recipes(&fs::read_to_string(&path)?, &path)?;
+        }
         self.paths.ensure_directories_exist()?;
         let mut lines = vec![
             "# diskhound cleanup configuration".to_string(),
@@ -331,7 +368,7 @@ impl ConfigStore {
         &self,
         entry: WatchedDirectory,
     ) -> Result<(DiskhoundConfig, bool), ConfigError> {
-        let mut cfg = self.load_config();
+        let mut cfg = self.try_load_config()?;
         let target = Self::canonical_watch_path(&entry.path);
         if let Some(existing) = cfg
             .watched_directories
@@ -351,7 +388,7 @@ impl ConfigStore {
         &self,
         query: &str,
     ) -> Result<(DiskhoundConfig, Vec<WatchedDirectory>), ConfigError> {
-        let mut cfg = self.load_config();
+        let mut cfg = self.try_load_config()?;
         let target_path = Self::canonical_watch_path(query);
         let lowered = query.to_lowercase();
         let mut removed = Vec::new();
@@ -379,7 +416,7 @@ impl ConfigStore {
         let Some(preset) = WatchPreset::find(id) else {
             return Ok(None);
         };
-        let mut cfg = self.load_config();
+        let mut cfg = self.try_load_config()?;
         let mut existing: HashSet<String> = cfg
             .watched_directories
             .iter()
@@ -400,18 +437,22 @@ impl ConfigStore {
     }
 }
 
-fn parse_recipes(text: &str) -> Vec<CleanupRecipe> {
-    let Ok(doc) = text.parse::<toml::Table>() else {
-        return Vec::new();
-    };
+fn parse_recipes(text: &str, path: &Path) -> Result<Vec<CleanupRecipe>, ConfigError> {
+    let doc = text
+        .parse::<toml::Table>()
+        .map_err(|e| ConfigError::Parse {
+            path: path.to_string_lossy().into_owned(),
+            message: e.to_string(),
+        })?;
     let Some(list) = doc
         .get("cleanups")
         .or_else(|| doc.get("recipes"))
         .and_then(|v| v.as_array())
     else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    list.iter()
+    Ok(list
+        .iter()
         .filter_map(|item| {
             let t = item.as_table()?;
             let id = t.get("id")?.as_str()?.to_string();
@@ -452,7 +493,7 @@ fn parse_recipes(text: &str) -> Vec<CleanupRecipe> {
                 pinned_quick_action,
             })
         })
-        .collect()
+        .collect())
 }
 
 fn as_f64(val: Option<&toml::Value>) -> Option<f64> {
@@ -472,63 +513,23 @@ fn toml_quote(s: &str) -> String {
 }
 
 fn atomic_write(path: &Path, content: &str) -> io::Result<()> {
-    let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config");
+    let tmp = path.with_file_name(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        Uuid::new_v4().simple()
+    ));
+    if let Err(err) = fs::write(&tmp, content) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tempfile::TempDir;
-
-    fn test_store() -> (TempDir, ConfigStore) {
-        let dir = TempDir::new().unwrap();
-        let paths = DiskhoundPaths::new(
-            dir.path().join("config"),
-            dir.path().join("data"),
-            dir.path().join("run"),
-        );
-        (dir, ConfigStore::new(paths))
-    }
-
-    #[test]
-    fn round_trips_config_and_recipes() {
-        let (_dir, store) = test_store();
-        store.ensure_defaults_exist().unwrap();
-        let mut cfg = store.load_config();
-        cfg.warning_gb = 15.5;
-        cfg.alert_command = "echo \"$DISKHOUND_TITLE\"".into();
-        cfg.remote.enabled = true;
-        store.save_config(&cfg).unwrap();
-
-        let reloaded = store.load_config();
-        assert_eq!(reloaded, cfg);
-
-        let recipes = store.load_recipes();
-        store.save_recipes(&recipes).unwrap();
-        assert_eq!(store.load_recipes(), recipes);
-    }
-
-    #[test]
-    fn watch_add_remove_and_preset() {
-        let (_dir, store) = test_store();
-        store.ensure_defaults_exist().unwrap();
-        let (_, added) = store
-            .add_watched_directory(WatchedDirectory {
-                label: "App Logs".into(),
-                path: "/tmp/app-logs".into(),
-                kind: WatchKind::Log,
-                warn_mb: Some(250),
-            })
-            .unwrap();
-        assert!(added);
-
-        let (_, removed) = store.remove_watched_directory("App Logs").unwrap();
-        assert_eq!(removed.len(), 1);
-
-        let preset_res = store.apply_watch_preset("ai-agents").unwrap().unwrap();
-        assert!(!preset_res.1.is_empty());
-    }
-}
+// Integration tests live in `cli/tests/config_store.rs`.

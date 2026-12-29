@@ -207,7 +207,7 @@ private struct TrendView: View {
                 }
             }
         }
-        .onChange(of: appState.selectedRange) { appState.reloadHistory() }
+        .onChange(of: appState.selectedRange) { Task { await appState.reloadHistory() } }
     }
 
     private func plot(_ t: ThemeTokens) -> some View {

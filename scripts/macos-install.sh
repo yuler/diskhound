@@ -9,15 +9,18 @@ APP_NAME="Diskhound Dev.app"
 INSTALL_APP_DIR="${DISKHOUND_APP_DIR:-/Applications}"
 APP_BUNDLE="${INSTALL_APP_DIR}/${APP_NAME}"
 
+cd "${ROOT_DIR}/cli"
+ui_spin "Building Rust diskhound CLI (release)..." cargo build --release
+CLI_BIN="${ROOT_DIR}/cli/target/release/diskhound"
+
 cd "${MACOS_DIR}"
-ui_spin "Building diskhound (release)..." swift build -c release
+ui_spin "Building DiskhoundApp (release)..." swift build -c release
 
 BUILD_DIR="$(swift build -c release --show-bin-path)"
 APP_BIN="${BUILD_DIR}/DiskhoundApp"
-CLI_BIN="${BUILD_DIR}/diskhound"
 
 if [[ ! -x "${APP_BIN}" || ! -x "${CLI_BIN}" ]]; then
-  ui_err "Expected release binaries not found in ${BUILD_DIR}"
+  ui_err "Expected release binaries not found (app: ${APP_BIN}, cli: ${CLI_BIN})"
   exit 1
 fi
 
@@ -32,7 +35,7 @@ cleanup_stage() {
 trap cleanup_stage EXIT
 
 ui_step "Assembling and signing ${APP_NAME}..."
-bash "${ROOT_DIR}/scripts/macos-bundle.sh" "$BUILD_DIR" "$stage/$APP_NAME" dev
+bash "${ROOT_DIR}/scripts/macos-bundle.sh" "$BUILD_DIR" "$stage/$APP_NAME" dev "$CLI_BIN"
 sign_env="${DISKHOUND_SIGN_ENV:-}"
 if [[ -z "$sign_env" && -f "${ROOT_DIR}/.env" ]]; then
   sign_env="${ROOT_DIR}/.env"

@@ -11,6 +11,7 @@ enum MainTab: String, CaseIterable, Identifiable {
 
 final class DiskhoundAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     var onReopen: (() -> Void)?
+    var onTerminate: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let showInDock = UserDefaults.standard.object(forKey: "dh.showInDock") as? Bool ?? true
@@ -39,6 +40,10 @@ final class DiskhoundAppDelegate: NSObject, NSApplicationDelegate, UNUserNotific
         onReopen()
         return false
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        onTerminate?()
+    }
 }
 
 @main
@@ -61,6 +66,7 @@ struct DiskhoundApp: App {
                 .preferredColorScheme(appState.preferredColorScheme)
                 .onAppear {
                     appDelegate.onReopen = openHome
+                    appDelegate.onTerminate = { [appState] in appState.shutdown() }
                     appState.applyAppearance()
                     appState.updateDockIcon(force: true)
                 }
@@ -77,6 +83,7 @@ struct DiskhoundApp: App {
             .preferredColorScheme(appState.preferredColorScheme)
             .onAppear {
                 appDelegate.onReopen = openHome
+                appDelegate.onTerminate = { [appState] in appState.shutdown() }
                 appState.applyAppearance()
             }
         } label: {

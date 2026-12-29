@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SwiftUI
 import AppKit
@@ -11,6 +12,8 @@ import DiskhoundCore
 @Observable
 final class AppState {
     let updates = AppUpdates()
+    let paths: DiskhoundPaths = .default
+    let cli = CLIBridge()
     var access = DirectoryAccess()
     var settingsSection: SettingsSection = .general
     var showShortcuts = false
@@ -26,6 +29,8 @@ final class AppState {
     var isDiagnosing: Bool = false
     var showSwapOverlay: Bool = true
     var recipes: [CleanupRecipe] = []
+    var cleanupEstimates: [String: CleanupEstimate] = [:]
+    var watchPresets: [WatchPreset] = []
     var config: DiskhoundConfig = DiskhoundConfig()
     var selectedRange: TrajectoryRange = .day
     var isScanning: Bool = false
@@ -37,11 +42,13 @@ final class AppState {
         scanFeedback += 1
         await scanNow(forceDirectories: true, userInitiated: true)
     }
+
     var lastError: String?
     var testAlertStatus: String?
     var notificationAuthStatus: UNAuthorizationStatus = .notDetermined
     var launchAtLogin: Bool = false
-    var remoteCredentials: RemoteCredentials?
+    var remoteStatus: RemoteStatusResponse?
+    var remoteLiveStatus: RemoteLiveStatus?
     var remotePairingURI: String?
     var remoteStatusMessage: String?
     var isRemoteBusy: Bool = false
@@ -72,12 +79,18 @@ final class AppState {
         }
     }
 
-    private(set) var service: WatchdogService?
-    private(set) var remoteSyncService: RemoteSyncService?
-    private var monitorTask: Task<Void, Never>?
+    private(set) var daemonSupervisor: DaemonSupervisor?
+    private(set) var daemonSocket: DaemonSocketClient?
+    private var socketTask: Task<Void, Never>?
     private var configWatcher: ConfigDirectoryWatcher?
     private var activeTask: Task<Void, Never>?
+    private var wakeTask: Task<Void, Never>?
+    private var terminateObserver: NSObjectProtocol?
+    private var signalSources: [DispatchSourceSignal] = []
+    private var pendingWriteTask: Task<Void, Never>?
+    private var didShutdown = false
     private var lastRenderedDockGauge: DiskGaugeState?
+
     init() {
         let defaults = UserDefaults.standard
         self.appTheme = defaults.string(forKey: "dh.appTheme").flatMap(AppTheme.init) ?? .system
@@ -99,36 +112,144 @@ final class AppState {
         applyDockVisibility()
         updateDockIcon(force: true)
 
-        do {
-            let svc = try WatchdogService()
-            self.service = svc
-            self.config = svc.configStore.loadConfig()
-            self.recipes = svc.configStore.loadRecipes()
-            self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
-            self.remoteSyncService = RemoteSyncService(
-                configStore: svc.configStore,
-                historyStore: svc.historyStore,
-                onRefreshRequested: { [weak self] in
-                    await self?.scanNow(forceDirectories: true, userInitiated: false)
-                }
-            )
-            requestNotificationPermissionIfBundled()
-            Task { await refreshNotificationStatus() }
-            Task { await refreshRemoteState() }
-            startMonitoring()
-            configWatcher = ConfigDirectoryWatcher(directory: svc.configStore.paths.configDirectory) { [weak self] in
-                self?.reloadFromDisk()
+        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        requestNotificationPermissionIfBundled()
+
+        // Persist folder consent policy before starting the daemon so the first tick
+        // respects DirectoryAccess and does not scan unconsented TCC-protected folders.
+        access.persist(to: paths.configDirectory)
+
+        let supervisor = DaemonSupervisor(bridge: cli, paths: paths)
+        self.daemonSupervisor = supervisor
+        supervisor.start()
+
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.shutdown()
             }
-            activeTask = Task { [weak self] in
-                for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification).map({ _ in () }) {
-                    guard !Task.isCancelled else { break }
-                    self?.reloadRecipesFromDisk()
-                    await self?.refreshPermissionsIfNeeded()
-                }
-            }
-        } catch {
-            self.lastError = error.localizedDescription
         }
+        installTerminationSignalHandlers()
+
+        let socket = DaemonSocketClient(paths: paths)
+        self.daemonSocket = socket
+
+        configWatcher = ConfigDirectoryWatcher(directory: paths.configDirectory) { [weak self] in
+            Task { await self?.reloadFromDisk() }
+        }
+
+        activeTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification).map({ _ in () }) {
+                guard !Task.isCancelled else { break }
+                await self?.reloadRecipesFromDisk()
+                await self?.refreshPermissionsIfNeeded()
+            }
+        }
+
+        wakeTask = Task { [weak self] in
+            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification).map({ _ in () }) {
+                guard !Task.isCancelled else { break }
+                await self?.scanNow(forceDirectories: false, userInitiated: false)
+            }
+        }
+
+        Task { await bootstrap() }
+    }
+
+    private func installTerminationSignalHandlers() {
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.shutdown()
+                    NSApp?.terminate(nil)
+                    exit(0)
+                }
+            }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
+
+    func shutdown() {
+        guard !didShutdown else { return }
+        didShutdown = true
+        activeCleanupHandle?.terminate()
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+            self.terminateObserver = nil
+        }
+        for source in signalSources {
+            source.cancel()
+        }
+        signalSources.removeAll()
+        socketTask?.cancel()
+        socketTask = nil
+        activeTask?.cancel()
+        activeTask = nil
+        wakeTask?.cancel()
+        wakeTask = nil
+        daemonSupervisor?.stop()
+    }
+
+    private func bootstrap() async {
+        await refreshNotificationStatus()
+        await reloadFromDisk()
+        // Subscribe after loading config so replayed alerts honor the notification setting.
+        if !didShutdown, let daemonSocket { startSocketListener(daemonSocket) }
+        await loadWatchPresets()
+        await scanNow(forceDirectories: true, userInitiated: false)
+    }
+
+    private func startSocketListener(_ socket: DaemonSocketClient) {
+        socketTask?.cancel()
+        socketTask = Task { [weak self] in
+            for await event in socket.events() {
+                guard !Task.isCancelled else { break }
+                await self?.handleDaemonEvent(event)
+            }
+        }
+    }
+
+    private func handleDaemonEvent(_ event: DaemonEvent) async {
+        switch event {
+        case .tick(let newLevel, let newSnapshot, _):
+            self.snapshot = newSnapshot
+            self.level = newLevel
+            updateDockIcon()
+            await refreshStatus()
+            await reloadHistory()
+
+        case .alert(let payload):
+            if config.localNotificationsEnabled {
+                Self.makeLocalNotifier()?(payload.title, payload.body)
+            }
+            await reloadHistory()
+
+        case .spike(let spikeEvent):
+            if config.localNotificationsEnabled {
+                Self.makeLocalNotifier()?(spikeEvent.title, spikeEvent.summary)
+            }
+            await reloadHistory()
+
+        case .configReloaded:
+            await reloadFromDisk()
+
+        case .remoteStatus(let status):
+            self.remoteLiveStatus = status
+
+        case .remoteCommand:
+            await refreshStatus()
+            await reloadHistory()
+        }
+    }
+
+    func notifyDaemonReload() async {
+        _ = try? await daemonSocket?.sendCommand("reload")
     }
 
     func applyAppearance() {
@@ -175,60 +296,15 @@ final class AppState {
     }
 
     var configDirectoryURL: URL {
-        service?.configStore.paths.configDirectory ?? DiskhoundPaths.default.configDirectory
+        paths.configDirectory
     }
 
-    var displayUnit: Double { capacityUnitMode == .binary ? 1_073_741_824 : 1_000_000_000 }
-    var unit: String { capacityUnitMode == .binary ? "GiB" : "GB" }
-
-    func formatHuman(_ bytes: Int64) -> String { format(bytes, compact: false) }
-    func formatCompact(_ bytes: Int64) -> String { format(bytes, compact: true) }
-    func formatSignedDelta(_ bytes: Int64) -> String {
-        (bytes > 0 ? "+" : "") + formatHuman(bytes)
-    }
-
-    private func format(_ bytes: Int64, compact: Bool) -> String {
-        let binary = capacityUnitMode == .binary
-        let base = binary ? 1024.0 : 1000.0
-        var value = Double(bytes)
-        var prefix = ""
-        for next in ["K", "M", "G", "T", "P", "E"] where abs(value) >= base {
-            value /= base
-            prefix = next
-        }
-        if prefix.isEmpty { return "\(bytes) B" }
-        let suffix = prefix + (binary ? "i" : "")
-        let number = String(format: abs(value) >= 100 ? "%.0f" : "%.1f", value)
-        return number + (compact ? suffix : " " + suffix + "B")
-    }
-
-    func startMonitoring() {
-        wakeTask?.cancel()
-        wakeTask = Task { [weak self] in
-            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification).map({ _ in () }) {
-                guard !Task.isCancelled else { break }
-                await self?.scanNow(forceDirectories: false, userInitiated: false)
-            }
-        }
-        monitorTask?.cancel()
-        monitorTask = Task { [weak self] in
-            guard let self else { return }
-            await self.scanNow(forceDirectories: true, userInitiated: false)
-            while !Task.isCancelled {
-                let interval = max(10, self.config.sampleIntervalSeconds)
-                try? await Task.sleep(for: .seconds(interval))
-                if Task.isCancelled { break }
-                await self.scanNow(forceDirectories: false, userInitiated: false)
-            }
-        }
-    }
-
+    // Capacity formatting helpers live in AppLifecycle.swift.
     private static let minRescanInterval: TimeInterval = 15
     private var isSamplingInFlight = false
     private var pendingForceScan = false
     private var pendingUserInitiated = false
     private var lastScanCompletedAt: Date?
-    private var wakeTask: Task<Void, Never>?
 
     func scanNow(forceDirectories: Bool = true, userInitiated: Bool = false) async {
         if isSamplingInFlight {
@@ -267,31 +343,28 @@ final class AppState {
     }
 
     private func sample(forceDirectories: Bool, showSpinner: Bool) async {
-        guard let service else { return }
         if showSpinner {
             isScanning = true
         }
-        let allowed = allowedPaths
-
         do {
-            let notifier = Self.makeLocalNotifier()
-            let result = try await Task.detached(priority: showSpinner ? .userInitiated : .utility) {
-                try await service.performTick(
-                    forceDirectoryScan: forceDirectories,
-                    evaluateAlerts: true,
-                    allowedPaths: allowed,
-                    localNotifier: notifier
-                )
-            }.value
-            self.config = service.configStore.loadConfig()
-            self.recipes = service.configStore.loadRecipes()
-            self.snapshot = result.snapshot
-            self.level = result.level
-            let watched = Set(config.watchedDirectories.map(\.id))
-            self.directoryDeltas = result.directoryDeltas.filter { watched.contains($0.id) }
-            updateDockIcon()
-            reloadHistory()
-            Task { await syncRemoteAfterTick(result: result) }
+            if forceDirectories {
+                if let daemonSocket,
+                   let data = try? await daemonSocket.sendCommand("scan", timeoutSeconds: 60),
+                   let scan = try? CLIJSONCoding.makeDecoder().decode(ScanResponse.self, from: data) {
+                    self.snapshot = scan.snapshot
+                    self.level = scan.level
+                } else {
+                    let scan = try await cli.runJSON(["scan", "--json"], as: ScanResponse.self)
+                    self.snapshot = scan.snapshot
+                    self.level = scan.level
+                    if let spike = scan.spikeEvent, config.localNotificationsEnabled {
+                        Self.makeLocalNotifier()?(spike.title, spike.summary)
+                    }
+                }
+            }
+            await refreshStatus()
+            await reloadHistory()
+            await reloadRecipesFromDisk()
         } catch {
             self.lastError = error.localizedDescription
         }
@@ -300,30 +373,49 @@ final class AppState {
         }
     }
 
-    func reloadFromDisk() {
-        guard let service else { return }
-        self.config = service.configStore.loadConfig()
-        self.recipes = service.configStore.loadRecipes()
-        directoryDeltas = service.currentDeltas(for: config.watchedDirectories)
-        if let snap = snapshot {
-            self.level = AlertEvaluator.classify(
-                hardAvailableGB: snap.hardAvailableGB,
-                warningGB: config.warningGB,
-                criticalGB: config.criticalGB
-            )
+    func refreshStatus() async {
+        do {
+            let status = try await cli.runJSON(["status", "--json"], as: StatusResponse.self)
+            self.snapshot = status.snapshot
+            self.level = status.level
+            let watched = Set(config.watchedDirectories.map(\.id))
+            self.directoryDeltas = status.watchedDirectories.filter { watched.contains($0.id) }
+            updateDockIcon()
+        } catch {
+            if snapshot == nil {
+                self.lastError = error.localizedDescription
+            }
         }
-        updateDockIcon()
-        reloadHistory()
-        Task { await syncRemoteLifecycle() }
+    }
+
+    func reloadFromDisk() async {
+        do {
+            let resp = try await cli.runJSON(["config", "--json"], as: ConfigResponse.self)
+            self.config = resp.config
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+        await refreshStatus()
+        await reloadRecipesFromDisk()
+        await reloadHistory()
+        await refreshRemoteState()
+    }
+
+    func loadWatchPresets() async {
+        if let presets = try? await cli.runJSON(["watch", "presets", "list", "--json"], as: [WatchPreset].self) {
+            self.watchPresets = presets
+        }
     }
 
     // Attribution and watch-preset actions live in AttributionPopoverView.swift.
-    func reloadHistory() {
-        guard let service else { return }
-        let since = Date().addingTimeInterval(-selectedRange.hours * 3600.0)
-        self.historySamples = (try? service.historyStore.fetchDiskSamples(since: since)) ?? []
-        let eventSince = Date().addingTimeInterval(-7 * 86400.0)
-        self.recentEvents = (try? service.historyStore.fetchEvents(since: eventSince, limit: 15)) ?? []
+    func reloadHistory() async {
+        let hours = String(format: "%.0f", selectedRange.hours)
+        if let samples = try? await cli.runJSON(["history", "--hours", hours, "--json"], as: [DiskSnapshot].self) {
+            self.historySamples = samples
+        }
+        if let events = try? await cli.runJSON(["logs", "--hours", "168", "--limit", "15", "--json"], as: [DiskhoundEvent].self) {
+            self.recentEvents = events
+        }
     }
 
     var allowedPaths: Set<String> {
@@ -336,28 +428,48 @@ final class AppState {
         return Array(available.sorted { $0.hasBaseline && !$1.hasBaseline }.prefix(3))
     }
 
-    func saveConfig(_ newConfig: DiskhoundConfig) {
-        guard let service else { return }
-        do {
-            try service.configStore.saveConfig(newConfig)
-            let changed = config.watchedDirectories != newConfig.watchedDirectories
-            self.config = newConfig
-            if changed {
-                directoryDeltas = service.currentDeltas(for: newConfig.watchedDirectories)
-                Task { await scanNow() }
+    @discardableResult
+    func enqueueWrite(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = pendingWriteTask
+        let task = Task { @MainActor in
+            await previous?.value
+            await operation()
+        }
+        pendingWriteTask = task
+        return task
+    }
+
+    func flushPendingWrites() async {
+        await pendingWriteTask?.value
+    }
+
+    @discardableResult
+    func saveConfig(_ newConfig: DiskhoundConfig) -> Task<Void, Never> {
+        let watchedChanged = config.watchedDirectories != newConfig.watchedDirectories
+        self.config = newConfig
+        if let snap = snapshot {
+            self.level = DiskAlertLevel.classify(
+                hardAvailableGB: snap.hardAvailableGB,
+                warningGB: newConfig.warningGB,
+                criticalGB: newConfig.criticalGB
+            )
+        }
+        updateDockIcon()
+
+        return enqueueWrite { [weak self] in
+            guard let self else { return }
+            do {
+                let data = try CLIJSONCoding.makeEncoder().encode(newConfig)
+                _ = try await self.cli.run(["config", "--set-json", "--json"], stdin: data)
+                self.lastError = nil
+                await self.notifyDaemonReload()
+                if watchedChanged {
+                    // Rescan outside the write queue so later saves are not held back.
+                    Task { await self.scanNow(forceDirectories: true, userInitiated: false) }
+                }
+            } catch {
+                self.lastError = error.localizedDescription
             }
-            if let snap = snapshot {
-                self.level = AlertEvaluator.classify(
-                    hardAvailableGB: snap.hardAvailableGB,
-                    warningGB: newConfig.warningGB,
-                    criticalGB: newConfig.criticalGB
-                )
-            }
-            updateDockIcon()
-            self.lastError = nil
-            Task { await syncRemoteLifecycle() }
-        } catch {
-            self.lastError = error.localizedDescription
         }
     }
 
@@ -367,41 +479,56 @@ final class AppState {
     private(set) var running: CleanupRecipe?
     private(set) var stopping = false
     private(set) var feedback: (recipe: CleanupRecipe, text: String)?
-    private var control: CleanupControl?
+    private var activeCleanupHandle: CLIProcessHandle?
     private var clearFeedback: Task<Void, Never>?
 
     func stopCleanup() {
-        if control?.stop() == true { stopping = true }
+        if activeCleanupHandle?.terminate() == true {
+            stopping = true
+        }
     }
 
     func runCleanup(_ recipe: CleanupRecipe) {
         guard running == nil else { return }
-        guard let service, service.configStore.loadRecipes().contains(recipe) else {
-            reloadFromDisk()
-            lastError = l10n.t("Recipe changed. Check it again.", "方案已更改，请重新检查。")
-            return
-        }
         clearFeedback?.cancel()
         feedback = nil
-        let handle = CleanupControl()
-        control = handle
+        let handle = CLIProcessHandle()
+        activeCleanupHandle = handle
         running = recipe
         Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                CleanupExecutor.run(recipe: recipe, control: handle)
-            }.value
             let l = l10n
-            if stopping {
-                feedback = (recipe, l.t("Stopped", "已停止"))
-            } else if result.exitCode == 0 {
-                feedback = (recipe, l.t("Done", "已完成"))
-            } else {
-                let reason = result.stderr.prefix(300)
-                lastError = l.t("Cleanup failed", "清理失败") + " (\(result.exitCode))\n\(reason)"
+            await reloadRecipesFromDisk()
+            guard recipes.contains(recipe) else {
+                lastError = l.t("Recipe changed. Check it again.", "方案已更改，请重新检查。")
+                running = nil
+                stopping = false
+                activeCleanupHandle = nil
+                return
+            }
+            do {
+                let resp = try await cli.runJSON(
+                    ["clean", "--run", recipe.id, "--json"],
+                    as: CleanRunResponse.self,
+                    handle: handle
+                )
+                if stopping {
+                    feedback = (recipe, l.t("Stopped", "已停止"))
+                } else if resp.result.succeeded {
+                    feedback = (recipe, l.t("Done", "已完成"))
+                } else {
+                    let reason = resp.result.stderr.prefix(300)
+                    lastError = l.t("Cleanup failed", "清理失败") + " (\(resp.result.exitCode))\n\(reason)"
+                }
+            } catch {
+                if stopping {
+                    feedback = (recipe, l.t("Stopped", "已停止"))
+                } else {
+                    lastError = l.t("Cleanup failed", "清理失败") + "\n\(error.localizedDescription)"
+                }
             }
             running = nil
             stopping = false
-            control = nil
+            activeCleanupHandle = nil
             clearFeedback = Task {
                 try? await Task.sleep(for: .seconds(3))
                 if !Task.isCancelled { feedback = nil }

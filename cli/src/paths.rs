@@ -53,6 +53,10 @@ impl DiskhoundPaths {
         self.config_dir.join("recipes.toml")
     }
 
+    pub fn directory_access_file(&self) -> PathBuf {
+        self.config_dir.join("directory-access.json")
+    }
+
     pub fn history_db(&self) -> PathBuf {
         self.data_dir.join("history.db")
     }

@@ -27,7 +27,10 @@ pub fn run_pair(
     let remote = make_remote_service(Arc::clone(&watchdog));
 
     if init {
-        let mut cfg = watchdog.config_store.load_config();
+        let mut cfg = watchdog
+            .config_store
+            .try_load_config()
+            .map_err(|e| e.to_string())?;
         let target_relay = relay_url.unwrap_or_else(|| cfg.remote.relay_url.clone());
         let (creds, _pairing, pairing_uri) = remote
             .create_vault(&target_relay, name.as_deref())
@@ -87,7 +90,10 @@ pub fn run_pair(
     let creds = remote
         .join_vault(&join_uri, name.as_deref())
         .map_err(|e| e.to_string())?;
-    let mut cfg = watchdog.config_store.load_config();
+    let mut cfg = watchdog
+        .config_store
+        .try_load_config()
+        .map_err(|e| e.to_string())?;
     cfg.remote.relay_url = creds.relay_url.clone();
     cfg.remote.enabled = true;
     watchdog
@@ -289,11 +295,34 @@ pub fn run_remote(
             println!("Unpaired host from remote vault and disabled remote sync.");
             Ok(())
         }
+
+        RemoteAction::PairUri => {
+            let (_, pairing_uri) = remote.mint_pairing_uri().map_err(|e| e.to_string())?;
+            if json {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct PairURIResp {
+                    #[serde(rename = "pairingURI")]
+                    pairing_uri: String,
+                }
+                return print_json(&PairURIResp { pairing_uri });
+            }
+            println!("Pairing URI (valid for 10 minutes, single-use):");
+            println!("  {pairing_uri}");
+            if let Ok(qr) = render_qr_unicode(&pairing_uri) {
+                println!();
+                print!("{qr}");
+            }
+            Ok(())
+        }
     }
 }
 
 fn set_remote_enabled(watchdog: &WatchdogService, enable: bool, json: bool) -> Result<(), String> {
-    let mut cfg = watchdog.config_store.load_config();
+    let mut cfg = watchdog
+        .config_store
+        .try_load_config()
+        .map_err(|e| e.to_string())?;
     cfg.remote.enabled = enable;
     watchdog
         .config_store
@@ -319,7 +348,10 @@ fn set_recipe_remote(
     allow: bool,
     json: bool,
 ) -> Result<(), String> {
-    let mut recipes = watchdog.config_store.load_recipes();
+    let mut recipes = watchdog
+        .config_store
+        .try_load_recipes()
+        .map_err(|e| e.to_string())?;
     let Some(recipe) = recipes.iter_mut().find(|r| r.id == recipe_id) else {
         return Err(format!("cleanup recipe not found: {recipe_id}"));
     };

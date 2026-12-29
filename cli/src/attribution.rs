@@ -7,6 +7,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
+use crate::config::DirectoryAccessPolicy;
 use crate::history::{from_epoch_f64, to_epoch_f64, HistoryStore};
 use crate::metrics::{DiskMetrics, DiskSnapshot};
 use crate::paths::{expand_tilde_with_home, normalize_path, real_home_dir};
@@ -144,6 +145,29 @@ impl AttributionScanner {
         volume_path: &str,
         now: DateTime<Utc>,
     ) -> AttributionReport {
+        Self::diagnose_with_access(
+            hours,
+            scope,
+            extra_roots,
+            history_store,
+            snapshot,
+            volume_path,
+            now,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn diagnose_with_access(
+        hours: f64,
+        scope: AttributionScope,
+        extra_roots: &[String],
+        history_store: Option<&HistoryStore>,
+        snapshot: Option<DiskSnapshot>,
+        volume_path: &str,
+        now: DateTime<Utc>,
+        access: Option<&DirectoryAccessPolicy>,
+    ) -> AttributionReport {
         let current = snapshot.unwrap_or_else(|| {
             DiskMetrics::sample(volume_path, false).unwrap_or(DiskSnapshot {
                 timestamp: now,
@@ -177,7 +201,11 @@ impl AttributionScanner {
 
         let home_dir = real_home_dir();
         let home_str = canonical_path(&home_dir.to_string_lossy());
-        let roots = Self::resolved_roots(scope, extra_roots, Path::new(&home_str), true);
+        let roots: Vec<String> =
+            Self::resolved_roots(scope, extra_roots, Path::new(&home_str), true)
+                .into_iter()
+                .filter(|r| access.is_none_or(|a| a.includes(r)))
+                .collect();
         let cutoff = to_epoch_f64(now) - (hours * 3600.0).max(60.0);
         let min_file_bytes: i64 = 10 * 1024 * 1024;
 
@@ -187,7 +215,13 @@ impl AttributionScanner {
         let mut total_bytes: i64 = 0;
 
         for root in &roots {
-            for entry in WalkDir::new(root).follow_links(false).into_iter().flatten() {
+            let walker = WalkDir::new(root)
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|entry| {
+                    access.is_none_or(|a| a.includes(&entry.path().to_string_lossy()))
+                });
+            for entry in walker.flatten() {
                 let Ok(meta) = entry.metadata() else {
                     continue;
                 };

@@ -80,12 +80,14 @@ struct RemoteSettingsSection: View {
         VercelCard(padding: EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    if let creds = appState.remoteCredentials {
+                    if let remote = appState.remoteStatus, remote.paired {
                         Label(l.t("Paired", "已配对"), systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
-                        Text(String(creds.deviceId.prefix(8)))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(t.dim)
+                        if let deviceId = remote.deviceId {
+                            Text(String(deviceId.prefix(8)))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(t.dim)
+                        }
                         Spacer()
                         Button(l.t("Show QR", "显示二维码")) {
                             Task { await appState.mintRemotePairingQR() }
@@ -114,7 +116,7 @@ struct RemoteSettingsSection: View {
                     }
                 }
 
-                if appState.remoteCredentials == nil {
+                if appState.remoteStatus?.paired != true {
                     HStack(spacing: 8) {
                         TextField(l.t("Paste diskhound://pair?… URI", "粘贴 diskhound://pair?… 配对链接"), text: $joinURI)
                             .textFieldStyle(.roundedBorder)
@@ -123,7 +125,7 @@ struct RemoteSettingsSection: View {
                             let uri = joinURI
                             Task {
                                 await appState.joinRemoteVault(uri: uri)
-                                if appState.remoteCredentials != nil { joinURI = "" }
+                                if appState.remoteStatus?.paired == true { joinURI = "" }
                             }
                         }
                         .buttonStyle(VercelButtonStyle())

@@ -68,20 +68,44 @@ impl WatchdogService {
         })
     }
 
+    pub fn allowed_watched_directories(
+        &self,
+        config: &DiskhoundConfig,
+        allowed_paths: Option<&HashSet<String>>,
+    ) -> Vec<WatchedDirectory> {
+        let policy = self.config_store.load_directory_access();
+        config
+            .watched_directories
+            .iter()
+            .filter(|d| policy.includes(&d.path))
+            .filter(|d| allowed_paths.is_none_or(|allowed| allowed.contains(&d.path)))
+            .cloned()
+            .collect()
+    }
+
     pub fn perform_tick(
         &self,
         force_directory_scan: bool,
         evaluate_alerts: bool,
     ) -> Result<WatchdogTickResult, WatchdogError> {
+        self.perform_tick_with_allowed(force_directory_scan, evaluate_alerts, None)
+    }
+
+    pub fn perform_tick_with_allowed(
+        &self,
+        force_directory_scan: bool,
+        evaluate_alerts: bool,
+        allowed_paths: Option<&HashSet<String>>,
+    ) -> Result<WatchdogTickResult, WatchdogError> {
         let config = self.config_store.load_config();
-        let watched = &config.watched_directories;
+        let watched = self.allowed_watched_directories(&config, allowed_paths);
         let snapshot = DiskMetrics::sample(&config.volume_path, false)?;
         self.history_store.record_disk_snapshot(&snapshot)?;
 
         let should_scan_dirs =
             self.decide_directory_scan(force_directory_scan, snapshot.timestamp, &config);
 
-        let mut deltas = self.current_deltas(watched);
+        let mut deltas = self.current_deltas(&watched);
         let level = AlertEvaluator::classify(
             snapshot.hard_available_gb(),
             config.warning_gb,
@@ -142,9 +166,9 @@ impl WatchdogService {
         }
 
         if should_scan_dirs {
-            let samples = DirectoryScanner::scan(watched, snapshot.timestamp);
+            let samples = DirectoryScanner::scan(&watched, snapshot.timestamp);
             self.history_store.record_directory_samples(&samples)?;
-            deltas = self.current_deltas(watched);
+            deltas = self.current_deltas(&watched);
         }
 
         let watched_paths: Vec<String> = watched.iter().map(|d| d.path.clone()).collect();
@@ -197,8 +221,9 @@ impl WatchdogService {
     pub fn send_test_alert(&self) -> Result<(AlertPayload, DispatchOutcome), WatchdogError> {
         let config = self.config_store.load_config();
         let snapshot = DiskMetrics::sample(&config.volume_path, false)?;
+        let watched = self.allowed_watched_directories(&config, None);
         let deltas: Vec<DirectoryDelta> = self
-            .current_deltas(&config.watched_directories)
+            .current_deltas(&watched)
             .into_iter()
             .filter(|d| d.has_baseline && d.exists)
             .collect();
@@ -239,7 +264,8 @@ impl WatchdogService {
             timers.last_spike_attribution = Some(snapshot.timestamp);
         }
 
-        let report = AttributionScanner::diagnose(
+        let access = self.config_store.load_directory_access();
+        let report = AttributionScanner::diagnose_with_access(
             (config.spike_window_minutes as f64 / 60.0).max(0.5),
             AttributionScope::Safe,
             watched_paths,
@@ -247,6 +273,7 @@ impl WatchdogService {
             Some(snapshot.clone()),
             &config.volume_path,
             snapshot.timestamp,
+            Some(&access),
         );
         let top_summary = report
             .top_buckets
@@ -321,5 +348,69 @@ impl WatchdogService {
         if should_prune {
             let _ = self.history_store.prune_old_records(retention_days, now);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::DirectoryAccessPolicy;
+    use tempfile::TempDir;
+
+    #[test]
+    fn excluded_folders_are_neither_scanned_nor_shown_from_history() {
+        let dir = TempDir::new().unwrap();
+        let paths = DiskhoundPaths::new(
+            dir.path().join("config"),
+            dir.path().join("data"),
+            dir.path().join("run"),
+        );
+        let service = WatchdogService::open(paths.clone()).unwrap();
+        let folder = WatchedDirectory::folder("Test", paths.config_dir.to_string_lossy());
+        let cfg = DiskhoundConfig {
+            watched_directories: vec![folder.clone()],
+            ..Default::default()
+        };
+        service.config_store.save_config(&cfg).unwrap();
+
+        let empty = HashSet::new();
+        let first = service
+            .perform_tick_with_allowed(true, false, Some(&empty))
+            .unwrap()
+            .directory_deltas;
+        assert!(first.is_empty());
+        assert!(service
+            .history_store
+            .fetch_directory_deltas(24.0, Utc::now())
+            .unwrap()
+            .is_empty());
+
+        let allowed: HashSet<String> = [folder.path.clone()].into_iter().collect();
+        let second = service
+            .perform_tick_with_allowed(true, false, Some(&allowed))
+            .unwrap()
+            .directory_deltas;
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id(), folder.id());
+
+        let third = service
+            .perform_tick_with_allowed(true, false, Some(&empty))
+            .unwrap()
+            .directory_deltas;
+        assert!(third.is_empty());
+        assert_eq!(
+            service
+                .history_store
+                .fetch_directory_deltas(24.0, Utc::now())
+                .unwrap(),
+            second
+        );
+
+        // Persisted DirectoryAccessPolicy also gates perform_tick without explicit allowed_paths.
+        let mut policy = DirectoryAccessPolicy::default();
+        policy.choices.insert(folder.path.clone(), false);
+        service.config_store.save_directory_access(&policy).unwrap();
+        let fourth = service.perform_tick(true, false).unwrap().directory_deltas;
+        assert!(fourth.is_empty());
     }
 }

@@ -7,7 +7,9 @@ struct CleanupsView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    @State private var estimates: [String: CleanupEstimate] = [:]
+    private var estimates: [String: CleanupEstimate] {
+        appState.cleanupEstimates
+    }
 
     private var recipes: [CleanupRecipe] {
         let first = ["homebrew-cache", "xcode-derived-data", "pnpm-store-prune", "ios-simulator-caches"]
@@ -55,16 +57,7 @@ struct CleanupsView: View {
         }
         .task(id: targets, priority: .utility) {
             guard !targets.isEmpty else { return }
-            estimates.removeAll()
-            await withTaskGroup(of: (String, CleanupEstimate).self) { group in
-                for recipe in targets {
-                    group.addTask { (recipe.id, await CleanupEstimate.measure(recipe)) }
-                }
-                for await (id, estimate) in group {
-                    guard !Task.isCancelled else { return }
-                    estimates[id] = estimate
-                }
-            }
+            await appState.refreshCleanupEstimates()
         }
         .alert(l.t("Run cleanup?", "确认清理？"), isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }

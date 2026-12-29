@@ -1,15 +1,17 @@
-use std::path::Path;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
 use chrono::{Duration, Local, Utc};
 use serde::Serialize;
 
 use crate::cleanup::{CleanupEstimate, CleanupExecutor};
-use crate::cli::{PresetAction, WatchAction};
+use crate::cli::{PresetAction, SkillAction, WatchAction};
 use crate::cli_commands::print_json;
 use crate::config::{WatchKind, WatchedDirectory};
 use crate::format::{self, pad_right};
 use crate::history::{DiskhoundEvent, EventSeverity, EventType};
-use crate::paths::expand_tilde;
+use crate::paths::{expand_tilde, real_home_dir};
 use crate::presets::WatchPreset;
 use crate::watchdog::WatchdogService;
 
@@ -20,7 +22,10 @@ pub fn run_watch(
 ) -> Result<(), String> {
     match action.unwrap_or(WatchAction::List) {
         WatchAction::List => {
-            let cfg = service.config_store.load_config();
+            let cfg = service
+                .config_store
+                .try_load_config()
+                .map_err(|e| e.to_string())?;
             if json {
                 return print_json(&cfg.watched_directories);
             }
@@ -231,16 +236,55 @@ pub fn run_clean(
     service: &WatchdogService,
     run_id: Option<&str>,
     dry_run_id: Option<&str>,
+    estimate: bool,
+    save_json: bool,
     json: bool,
 ) -> Result<(), String> {
-    let recipes = service.config_store.load_recipes();
+    if save_json {
+        let mut raw = String::new();
+        io::stdin()
+            .read_to_string(&mut raw)
+            .map_err(|e| format!("failed to read stdin: {e}"))?;
+        let parsed: Vec<crate::config::CleanupRecipe> =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid cleanup JSON: {e}"))?;
+        service
+            .config_store
+            .save_recipes(&parsed)
+            .map_err(|e| e.to_string())?;
+        if json {
+            return print_json(&parsed);
+        }
+        println!(
+            "Saved {} cleanup recipe(s) to {}.",
+            parsed.len(),
+            service.config_store.paths.cleanup_file().display()
+        );
+        return Ok(());
+    }
+
+    let recipes = service
+        .config_store
+        .try_load_recipes()
+        .map_err(|e| e.to_string())?;
 
     if let Some(id) = run_id {
         let recipe = recipes
             .iter()
             .find(|r| r.id == id)
             .ok_or_else(|| format!("Recipe not found: {id}"))?;
-        let res = CleanupExecutor::run(recipe);
+        // Stop the recipe's process group if this CLI process is terminated,
+        // for example when the macOS app stops a cleanup it launched.
+        let canceled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let child_pid = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(0));
+        let _ = signal_hook::flag::register(
+            signal_hook::consts::SIGTERM,
+            std::sync::Arc::clone(&canceled),
+        );
+        let _ = signal_hook::flag::register(
+            signal_hook::consts::SIGINT,
+            std::sync::Arc::clone(&canceled),
+        );
+        let res = CleanupExecutor::run_cancellable(recipe, &canceled, &child_pid);
         service.record_cleanup_event(recipe, &res);
         if json {
             #[derive(Serialize)]
@@ -273,13 +317,13 @@ pub fn run_clean(
             .iter()
             .find(|r| r.id == id)
             .ok_or_else(|| format!("Recipe not found: {id}"))?;
-        let est = CleanupEstimate::measure(recipe).bytes_or_zero();
+        let est = CleanupEstimate::measure(recipe).bytes();
         if json {
             #[derive(Serialize)]
             #[serde(rename_all = "camelCase")]
             struct DryRunPayload<'a> {
                 recipe: &'a crate::config::CleanupRecipe,
-                estimated_bytes: i64,
+                estimated_bytes: Option<i64>,
             }
             return print_json(&DryRunPayload {
                 recipe,
@@ -294,7 +338,11 @@ pub fn run_clean(
         );
         println!("  Description : {}", recipe.description);
         println!("  Command     : {}", recipe.command);
-        println!("  Est. Target : {}", format::human(est));
+        println!(
+            "  Est. Target : {}",
+            est.map(format::human)
+                .unwrap_or_else(|| "unknown".to_string())
+        );
         return Ok(());
     }
 
@@ -303,13 +351,17 @@ pub fn run_clean(
         #[serde(rename_all = "camelCase")]
         struct RecipeSummary<'a> {
             recipe: &'a crate::config::CleanupRecipe,
-            estimated_bytes: i64,
+            estimated_bytes: Option<i64>,
         }
         let items: Vec<RecipeSummary> = recipes
             .iter()
             .map(|r| RecipeSummary {
                 recipe: r,
-                estimated_bytes: CleanupEstimate::measure(r).bytes_or_zero(),
+                estimated_bytes: if estimate {
+                    CleanupEstimate::measure(r).bytes()
+                } else {
+                    None
+                },
             })
             .collect();
         return print_json(&items);
@@ -320,10 +372,13 @@ pub fn run_clean(
         service.config_store.paths.cleanup_file().display()
     );
     for r in &recipes {
-        let est = if r.target_paths.is_empty() {
-            "n/a".to_string()
+        let est = if estimate {
+            CleanupEstimate::measure(r)
+                .bytes()
+                .map(format::human)
+                .unwrap_or_else(|| "unknown".to_string())
         } else {
-            format::human(CleanupEstimate::measure(r).bytes_or_zero())
+            "—".to_string()
         };
         let id_col = pad_right(&r.id, 22);
         let risk_col = pad_right(&format!("[{}]", r.risk.as_str()), 10);
@@ -359,9 +414,24 @@ pub fn run_test_alert(service: &WatchdogService, json: bool) -> Result<(), Strin
     Ok(())
 }
 
-pub fn run_config(service: &WatchdogService, json: bool) -> Result<(), String> {
+pub fn run_config(service: &WatchdogService, set_json: bool, json: bool) -> Result<(), String> {
     let paths = &service.config_store.paths;
-    let cfg = service.config_store.load_config();
+    if set_json {
+        let mut raw = String::new();
+        io::stdin()
+            .read_to_string(&mut raw)
+            .map_err(|e| format!("failed to read stdin: {e}"))?;
+        let parsed: crate::config::DiskhoundConfig =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid config JSON: {e}"))?;
+        service
+            .config_store
+            .save_config(&parsed)
+            .map_err(|e| e.to_string())?;
+    }
+    let cfg = service
+        .config_store
+        .try_load_config()
+        .map_err(|e| e.to_string())?;
     if json {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -418,3 +488,79 @@ pub fn run_config(service: &WatchdogService, json: bool) -> Result<(), String> {
     println!("Watched Dirs : {}", cfg.watched_directories.len());
     Ok(())
 }
+
+pub fn run_skill(action: Option<SkillAction>, json: bool) -> Result<(), String> {
+    let target = match action.unwrap_or(SkillAction::Install { target: None }) {
+        SkillAction::Install { target } => target,
+    };
+    let target_dir = match target {
+        Some(raw) => PathBuf::from(expand_tilde(&raw)),
+        None => real_home_dir()
+            .join(".agents")
+            .join("skills")
+            .join("diskhound"),
+    };
+    fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+    let dest = target_dir.join("SKILL.md");
+    fs::write(&dest, EMBEDDED_SKILL_MARKDOWN).map_err(|e| e.to_string())?;
+    if json {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SkillResp {
+            installed_path: String,
+        }
+        return print_json(&SkillResp {
+            installed_path: dest.to_string_lossy().into_owned(),
+        });
+    }
+    println!("Installed diskhound Agent Skill to: {}", dest.display());
+    Ok(())
+}
+
+const EMBEDDED_SKILL_MARKDOWN: &str = r#"---
+name: diskhound
+description: Monitor macOS disk headroom, diagnose sudden disk drops (including VM Swap and APFS snapshots), manage watch folders and key logs, and run safe cleanup recipes via the `diskhound` CLI.
+---
+
+# Diskhound Skill
+
+Use the `diskhound` CLI (always prefer `--json` when parsing output) to investigate macOS disk usage, manage watched folders/logs, and safely reclaim space.
+
+## Common Workflows
+
+### 1. Check current headroom, VM Swap, and watched directories
+```bash
+diskhound status --json
+diskhound history --hours 24 --json
+```
+Always check `vmSwapTotalBytes` / `vmSwapUsedBytes` and `apfsSnapshotCount` before assuming a drop is caused by user files.
+
+### 2. Diagnose "where did my disk space go?"
+```bash
+diskhound diagnose --hours 24 --json
+```
+By default this scans TCC-safe hot roots (`~/Library/Caches`, `~/Library/Logs`, `~/Library/Developer`, `~/.local`, `~/.cache`, `~/.codex`, `~/.cursor`, `~/Projects`, `$TMPDIR`, plus watched folders). Pass `--full-home` if the user explicitly wants a full `~` scan.
+
+### 3. Review recorded spike, alert, and cleanup events
+```bash
+diskhound logs --hours 168 --json
+diskhound logs --type spike --json
+```
+
+### 4. Configure watch folders, key logs, and presets
+```bash
+diskhound watch list --json
+diskhound watch preset list --json
+diskhound watch preset apply ai-agents --json
+diskhound watch add ~/Projects/myapp/logs --label "MyApp Logs" --kind log --warn-mb 500 --json
+diskhound watch rm "MyApp Logs" --json
+```
+
+### 5. Preview and run cleanup recipes (require explicit user confirmation)
+```bash
+diskhound clean --json
+diskhound clean --dry-run <recipe-id>
+# Only after user confirms:
+diskhound clean --run <recipe-id>
+```
+"#;

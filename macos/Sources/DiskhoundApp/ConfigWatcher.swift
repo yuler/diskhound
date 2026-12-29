@@ -55,54 +55,89 @@ final class ConfigDirectoryWatcher {
 
 extension AppState {
     var cleanupFileURL: URL {
-        service?.configStore.paths.cleanupFile ?? DiskhoundPaths.default.cleanupFile
+        paths.cleanupFile
     }
 
     func openCleanupConfigFile() {
-        try? service?.configStore.ensureDefaultsExist()
-        NSWorkspace.shared.open(cleanupFileURL)
-    }
-
-    func revealCleanupConfigInFinder() {
-        try? service?.configStore.ensureDefaultsExist()
-        NSWorkspace.shared.activateFileViewerSelecting([cleanupFileURL])
-    }
-
-    func reloadRecipesFromDisk() {
-        guard let service else { return }
-        let latest = service.configStore.loadRecipes()
-        if latest != recipes {
-            recipes = latest
+        Task {
+            _ = try? await cli.run(["config", "--json"])
+            NSWorkspace.shared.open(cleanupFileURL)
         }
     }
 
-    func saveRecipe(_ recipe: CleanupRecipe) {
-        guard let service else { return }
+    func revealCleanupConfigInFinder() {
+        Task {
+            _ = try? await cli.run(["config", "--json"])
+            NSWorkspace.shared.activateFileViewerSelecting([cleanupFileURL])
+        }
+    }
+
+    func reloadRecipesFromDisk() async {
+        do {
+            let items = try await cli.runJSON(["clean", "--json"], as: [CleanupItemResponse].self)
+            let latest = items.map(\.recipe)
+            let changed = latest != recipes
+            if changed {
+                recipes = latest
+                let validIDs = Set(latest.map(\.id))
+                cleanupEstimates = cleanupEstimates.filter { validIDs.contains($0.key) }
+            }
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func refreshCleanupEstimates() async {
+        // Measure what will be on disk once queued edits land.
+        await flushPendingWrites()
+        guard !Task.isCancelled else { return }
+        do {
+            let items = try await cli.runJSON(["clean", "--estimate", "--json"], as: [CleanupItemResponse].self)
+            // Estimating is slow and the CLI run ignores cancellation. Never let a stale
+            // result overwrite newer recipe edits or estimates.
+            guard !Task.isCancelled else { return }
+            var nextEstimates: [String: CleanupEstimate] = [:]
+            for item in items where recipes.contains(item.recipe) {
+                nextEstimates[item.recipe.id] = CleanupEstimate(estimatedBytes: item.estimatedBytes)
+            }
+            cleanupEstimates = nextEstimates
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func saveRecipe(_ recipe: CleanupRecipe) -> Task<Void, Never> {
         var updated = recipes
         if let idx = updated.firstIndex(where: { $0.id == recipe.id }) {
             updated[idx] = recipe
         } else {
             updated.append(recipe)
         }
-        do {
-            try service.configStore.saveRecipes(updated)
-            self.recipes = updated
-            self.lastError = nil
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        return persistRecipes(updated)
     }
 
-    func deleteRecipe(id: String) {
-        guard let service else { return }
+    @discardableResult
+    func deleteRecipe(id: String) -> Task<Void, Never> {
         var updated = recipes
         updated.removeAll { $0.id == id }
-        do {
-            try service.configStore.saveRecipes(updated)
-            self.recipes = updated
-            self.lastError = nil
-        } catch {
-            self.lastError = error.localizedDescription
+        return persistRecipes(updated)
+    }
+
+    @discardableResult
+    private func persistRecipes(_ updated: [CleanupRecipe]) -> Task<Void, Never> {
+        self.recipes = updated
+        return enqueueWrite { [weak self] in
+            guard let self else { return }
+            do {
+                let data = try CLIJSONCoding.makeEncoder().encode(updated)
+                _ = try await self.cli.run(["clean", "--save-json", "--json"], stdin: data)
+                self.lastError = nil
+                await self.reloadRecipesFromDisk()
+                await self.notifyDaemonReload()
+            } catch {
+                self.lastError = error.localizedDescription
+            }
         }
     }
 }
