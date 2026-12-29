@@ -1,4 +1,5 @@
-import type { Context, Hono } from "hono";
+import type { Hono } from "hono";
+import { clientIpKey, hasValidAccessToken } from "./abuse-guard";
 import { ForwardPushRequestSchema } from "./types";
 import type { PushDispatcher } from "./types";
 
@@ -31,18 +32,6 @@ export class SlidingWindowRateLimiter {
   }
 }
 
-function clientIpKey(c: Context): string {
-  const cfIp = c.req.header("cf-connecting-ip");
-  if (cfIp) {
-    return cfIp.trim();
-  }
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
-  }
-  return "anonymous";
-}
-
 /**
  * Registers the stateless Official Push Gateway (`POST /v1/push/forward`).
  * Performs zero database writes and applies sliding-window rate limiting per client IP.
@@ -51,6 +40,7 @@ export function registerPushGatewayRoute(
   app: Hono,
   options: {
     pushDispatcher: PushDispatcher;
+    accessToken?: string;
     rateLimit?: RateLimiterOptions;
     rateLimiter?: SlidingWindowRateLimiter;
     now: () => Date;
@@ -61,6 +51,9 @@ export function registerPushGatewayRoute(
     new SlidingWindowRateLimiter(options.rateLimit ?? { maxRequests: 60, windowMs: 60_000 });
 
   app.post("/v1/push/forward", async (c) => {
+    if (!hasValidAccessToken(c, options.accessToken)) {
+      return c.json({ error: "INVALID_ACCESS_TOKEN" }, 403);
+    }
     const ip = clientIpKey(c);
     if (!limiter.allow(ip, options.now().getTime())) {
       return c.json({ error: "RATE_LIMITED" }, 429);

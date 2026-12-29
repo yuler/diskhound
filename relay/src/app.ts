@@ -1,10 +1,17 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import {
+  clientIpKey,
+  createBodySizeLimitMiddleware,
+  DEFAULT_MAX_BODY_BYTES,
+  extractBearerToken,
+  hasValidAccessToken,
+} from "./abuse-guard";
 import { NoopPushDispatcher } from "./apns";
 import { generateToken, hashToken } from "./crypto";
 // Stateless Push Gateway & rate limiting live in ./push-gateway.ts
-import { registerPushGatewayRoute } from "./push-gateway";
-import type { RateLimiterOptions, SlidingWindowRateLimiter } from "./push-gateway";
+import { registerPushGatewayRoute, SlidingWindowRateLimiter } from "./push-gateway";
+import type { RateLimiterOptions } from "./push-gateway";
 import {
   CreateEventRequestSchema,
   CreateJoinTokenRequestSchema,
@@ -28,17 +35,15 @@ export interface CreateAppOptions {
   store: RelayStore;
   hub: RealtimeHub;
   pushDispatcher?: PushDispatcher;
+  accessToken?: string;
+  maxBodyBytes?: number;
+  vaultCreateRateLimit?: RateLimiterOptions;
+  vaultCreateRateLimiter?: SlidingWindowRateLimiter;
+  deviceJoinRateLimit?: RateLimiterOptions;
+  deviceJoinRateLimiter?: SlidingWindowRateLimiter;
   pushGatewayRateLimit?: RateLimiterOptions;
   pushGatewayRateLimiter?: SlidingWindowRateLimiter;
   now?: () => Date;
-}
-
-function extractBearerToken(headerValue: string | undefined): string | null {
-  if (!headerValue) {
-    return null;
-  }
-  const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
-  return match ? match[1].trim() : null;
 }
 
 export function createApp(options: CreateAppOptions): Hono {
@@ -47,6 +52,19 @@ export function createApp(options: CreateAppOptions): Hono {
   const hub = options.hub;
   const pushDispatcher = options.pushDispatcher ?? new NoopPushDispatcher();
   const nowFn = options.now ?? (() => new Date());
+  const accessToken = options.accessToken?.trim() || undefined;
+  const vaultCreateLimiter =
+    options.vaultCreateRateLimiter ??
+    new SlidingWindowRateLimiter(
+      options.vaultCreateRateLimit ?? { maxRequests: 5, windowMs: 10 * 60_000 }
+    );
+  const deviceJoinLimiter =
+    options.deviceJoinRateLimiter ??
+    new SlidingWindowRateLimiter(
+      options.deviceJoinRateLimit ?? { maxRequests: 15, windowMs: 10 * 60_000 }
+    );
+
+  app.use("*", createBodySizeLimitMiddleware(options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES));
 
   async function authenticate(c: Context): Promise<DeviceRecord | null> {
     const token = extractBearerToken(c.req.header("authorization"));
@@ -63,6 +81,12 @@ export function createApp(options: CreateAppOptions): Hono {
 
   // 1. Create a new vault and register its creator device
   app.post("/v1/vaults", async (c) => {
+    if (!hasValidAccessToken(c, accessToken)) {
+      return c.json({ error: "INVALID_ACCESS_TOKEN" }, 403);
+    }
+    if (!vaultCreateLimiter.allow(clientIpKey(c), nowFn().getTime())) {
+      return c.json({ error: "RATE_LIMITED" }, 429);
+    }
     let rawBody: unknown;
     try {
       rawBody = await c.req.json();
@@ -149,6 +173,9 @@ export function createApp(options: CreateAppOptions): Hono {
 
   // 3. Redeem a single-use join token to pair a new device
   app.post("/v1/vaults/:id/devices", async (c) => {
+    if (!deviceJoinLimiter.allow(clientIpKey(c), nowFn().getTime())) {
+      return c.json({ error: "RATE_LIMITED" }, 429);
+    }
     let rawBody: unknown;
     try {
       rawBody = await c.req.json();
@@ -550,6 +577,7 @@ export function createApp(options: CreateAppOptions): Hono {
   // 12. Stateless Official Push Gateway (zero persistence, rate-limited)
   registerPushGatewayRoute(app, {
     pushDispatcher,
+    accessToken,
     rateLimit: options.pushGatewayRateLimit,
     rateLimiter: options.pushGatewayRateLimiter,
     now: nowFn,

@@ -18,11 +18,22 @@ export { VaultHubDO };
 export interface WorkerEnv {
   DB: D1Database;
   VAULT_HUB: DurableObjectNamespace;
+  RELAY_ACCESS_TOKEN?: string;
   APNS_BUNDLE_ID?: string;
   APNS_KEY_ID?: string;
   APNS_TEAM_ID?: string;
   APNS_KEY_P8?: string;
 }
+
+const workerVaultCreateRateLimiter = new SlidingWindowRateLimiter({
+  maxRequests: 5,
+  windowMs: 10 * 60_000,
+});
+
+const workerDeviceJoinRateLimiter = new SlidingWindowRateLimiter({
+  maxRequests: 15,
+  windowMs: 10 * 60_000,
+});
 
 const workerPushGatewayRateLimiter = new SlidingWindowRateLimiter({
   maxRequests: 60,
@@ -92,6 +103,9 @@ export default {
       store,
       hub,
       pushDispatcher: buildPushDispatcher(env),
+      accessToken: env.RELAY_ACCESS_TOKEN,
+      vaultCreateRateLimiter: workerVaultCreateRateLimiter,
+      deviceJoinRateLimiter: workerDeviceJoinRateLimiter,
       pushGatewayRateLimiter: workerPushGatewayRateLimiter,
     });
     return app.fetch(request);
