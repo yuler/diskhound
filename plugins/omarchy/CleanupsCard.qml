@@ -23,6 +23,18 @@ Column {
 
   spacing: Style.space(6)
 
+  // `clean --json` reports estimatedBytes as null unless --estimate is passed, and
+  // estimates are also null when the CLI cannot measure a recipe. Show "unknown"
+  // instead of formatting null as "0 B".
+  function estimateLabel(item) {
+    var recipe = item && item.recipe ? item.recipe : ({})
+    var targets = recipe.targetPaths
+    if (!Array.isArray(targets) || targets.length === 0) return root.t("cleanups.na")
+    var est = item.estimatedBytes
+    if (est === null || est === undefined || !isFinite(Number(est))) return root.t("cleanups.na")
+    return Helpers.formatBytes(est)
+  }
+
   function t(key) {
     return strings ? strings.t(key) : key
   }
@@ -57,7 +69,6 @@ Column {
 
       readonly property var recipe: modelData.recipe || ({})
       readonly property string recipeId: String(recipe.id || "")
-      readonly property bool hasTargets: Array.isArray(recipe.targetPaths) && recipe.targetPaths.length > 0
       readonly property bool isRunning: root.runningRecipeId === recipeId
       readonly property var feedback: root.feedbackMap ? root.feedbackMap[recipeId] : null
 
@@ -82,8 +93,7 @@ Column {
           Text {
             width: parent.width
             textFormat: Text.PlainText
-            text: (hasTargets ? Helpers.formatBytes(modelData.estimatedBytes) : root.t("cleanups.na"))
-              + " · " + String(recipe.risk || "safe")
+            text: root.estimateLabel(modelData) + " · " + String(recipe.risk || "safe")
             color: Helpers.riskColor(recipe.risk, root.dim, root.urgent)
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
