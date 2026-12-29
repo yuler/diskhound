@@ -2,16 +2,15 @@ name = "diskhound-relay"
 main = "src/worker.ts"
 compatibility_date = "2025-02-14"
 
-# Production custom domain (uncomment once the Cloudflare zone is attached):
-# routes = [
-#   { pattern = "relay.diskhound.yuler.dev", custom_domain = true }
-# ]
+# Production custom domain:
+routes = [
+  { pattern = "relay.diskhound.yuler.dev", custom_domain = true }
+]
 
 [[d1_databases]]
 binding = "DB"
 database_name = "diskhound-relay"
-# Replace with the D1 database UUID from `wrangler d1 create diskhound-relay`
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "17fac70b-067e-4f5e-be07-455f98237146"
 
 [durable_objects]
 bindings = [

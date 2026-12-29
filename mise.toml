@@ -51,12 +51,12 @@ description = "Build debug Diskhound Dev.app in macos/.build/ and launch it"
 run = "./scripts/macos-dev.sh"
 
 [tasks."macos:build"]
-description = "Build macOS app and CLI (release)"
+description = "Build macOS SwiftUI app (release)"
 dir = "macos"
 run = "swift build -c release"
 
 [tasks."macos:build:debug"]
-description = "Build macOS app and CLI (debug)"
+description = "Build macOS SwiftUI app (debug)"
 dir = "macos"
 run = "swift build"
 
@@ -79,14 +79,33 @@ description = "Download latest signed Diskhound.app from GitHub Releases and ins
 run = "./scripts/macos-install-prod.sh"
 
 [tasks."macos:cli"]
-description = "Run the diskhound CLI (pass args after --, e.g. mise run macos:cli -- status)"
-dir = "macos"
-run = "swift run diskhound"
+description = "Run the Rust diskhound CLI (pass args after --, e.g. mise run macos:cli -- status)"
+dir = "cli"
+run = "cargo run --"
 
 # ─── CLI ─────────────────────────────────────────────────────────────────────
 
+[tasks."cli:build"]
+description = "Build Rust diskhound CLI (debug)"
+dir = "cli"
+run = "cargo build"
+
+[tasks."cli:test"]
+description = "Run Rust diskhound CLI test suite"
+dir = "cli"
+run = "cargo test"
+
+[tasks."cli:check"]
+description = "Run Rust CLI fmt, clippy, and test checks"
+dir = "cli"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets -- -D warnings",
+  "cargo test",
+]
+
 [tasks."cli:install"]
-description = "Build local diskhound CLI (debug; pass -- --release for release) and symlink ~/.local/bin/diskhound"
+description = "Build local Rust diskhound CLI (debug; pass -- --release for release) and symlink ~/.local/bin/diskhound"
 run = "./scripts/cli-install.sh local"
 
 [tasks."cli:install:prod"]
@@ -96,6 +115,24 @@ run = "./scripts/cli-install.sh prod"
 [tasks."cli:status"]
 description = "Show whether ~/.local/bin/diskhound points to local or prod"
 run = "./scripts/cli-install.sh status"
+
+# ─── Omarchy Plugin ──────────────────────────────────────────────────────────
+
+[tasks."omarchy:install"]
+description = "Link plugins/omarchy into Omarchy Shell, enable widget, and start systemd user daemon"
+run = "./scripts/omarchy-install.sh install"
+
+[tasks."omarchy:uninstall"]
+description = "Remove Omarchy plugin symlink and stop/disable systemd user daemon"
+run = "./scripts/omarchy-install.sh uninstall"
+
+[tasks."omarchy:status"]
+description = "Show Omarchy plugin, CLI, and systemd user daemon status"
+run = "./scripts/omarchy-install.sh status"
+
+[tasks."omarchy:check"]
+description = "Validate Omarchy plugin manifest, i18n JSON, daemon_bridge.py, and QML lint"
+run = "./scripts/omarchy-install.sh check"
 
 # ─── Shared (DiskhoundSync) ──────────────────────────────────────────────────
 

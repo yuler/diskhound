@@ -5,6 +5,9 @@
 *.xcworkspace
 dist/
 
+# Rust / CLI
+/cli/target/
+
 # Website / Bun
 node_modules/
 
@@ -12,7 +15,8 @@ node_modules/
 .DS_Store
 
 # Local signing credentials & overrides
-/.env
+.env
+.env.local
 mise.toml.local
 
 # Git worktrees

@@ -6,6 +6,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT_DIR/scripts/lib/ui.sh"
 
 REPO="${DISKHOUND_RELEASE_REPO:-yuler/diskhound}"
+CLI_DIR="${ROOT_DIR}/cli"
 MACOS_DIR="${ROOT_DIR}/macos"
 BIN_NAME="diskhound"
 LINK_DIR="${DISKHOUND_BIN_DIR:-${HOME}/.local/bin}"
@@ -35,13 +36,13 @@ cmd_local() {
     esac
   done
 
-  cd "$MACOS_DIR"
+  cd "$CLI_DIR"
   if [[ "$config" == "release" ]]; then
-    ui_spin "Building diskhound CLI (release)..." swift build -c release --product "$BIN_NAME"
-    build_dir="$(swift build -c release --show-bin-path)"
+    ui_spin "Building diskhound CLI (release)..." cargo build --release
+    build_dir="${CLI_DIR}/target/release"
   else
-    ui_spin "Building diskhound CLI (debug)..." swift build --product "$BIN_NAME"
-    build_dir="$(swift build --show-bin-path)"
+    ui_spin "Building diskhound CLI (debug)..." cargo build
+    build_dir="${CLI_DIR}/target/debug"
   fi
 
   local bin_path="${build_dir}/${BIN_NAME}"
@@ -164,9 +165,9 @@ cmd_status() {
     target="$(readlink "$LINK_PATH")"
     if [[ "$target" == "$PROD_BIN" ]]; then
       mode="prod (cached)"
-    elif [[ "$target" == "${MACOS_DIR}/.build/"*"/release/"* ]]; then
+    elif [[ "$target" == "${CLI_DIR}/target/release/"* || "$target" == "${MACOS_DIR}/.build/"*"/release/"* ]]; then
       mode="local (release)"
-    elif [[ "$target" == "${MACOS_DIR}/.build/"*"/debug/"* ]]; then
+    elif [[ "$target" == "${CLI_DIR}/target/debug/"* || "$target" == "${MACOS_DIR}/.build/"*"/debug/"* ]]; then
       mode="local (debug)"
     elif [[ "$target" == "${ROOT_DIR}/"* ]]; then
       mode="local"

@@ -75,7 +75,7 @@ The official relay runs on Cloudflare Workers with D1 (SQLite) and a hibernatabl
    bunx wrangler secret put APNS_TEAM_ID
    bunx wrangler secret put APNS_KEY_P8
    ```
-4. Uncomment the `routes` block in `relay/wrangler.toml` for your custom domain (e.g. `relay.diskhound.yuler.dev`) and deploy:
+4. Update the `routes` block in `relay/wrangler.toml` for your custom domain (e.g. `relay.diskhound.yuler.dev`) and deploy:
    ```bash
    bunx wrangler deploy
    ```
@@ -143,7 +143,7 @@ When using the Official Stateless Push Gateway (`POST /v1/push/forward`), the ga
 
 ## 7. iOS App Store / TestFlight Signing & Entitlements Audit Checklist
 
-Before triggering `.github/workflows/ios-release.yml` (via `ios-v*` tag or `workflow_dispatch`), verify every item below alongside [docs/releasing.md](releasing.md):
+Before triggering `.github/workflows/testflight.yml` (via `workflow_dispatch` or by adding the `testflight` label to a PR), verify every item below alongside [docs/releasing.md](releasing.md):
 
 | Check                     | Expected Configuration                                                                     |
 | ------------------------- | ------------------------------------------------------------------------------------------ |
@@ -151,7 +151,7 @@ Before triggering `.github/workflows/ios-release.yml` (via `ios-v*` tag or `work
 | App Group (all 3 targets) | `group.dev.yuler.diskhound` in App, NSE, and Widget entitlements                           |
 | Keychain Access Group     | `$(AppIdentifierPrefix)dev.yuler.diskhound` shared across App, NSE, and Widget             |
 | Push & Time-Sensitive     | `aps-environment` (`production` in distribution profile) + `time-sensitive` entitlement    |
-| Signing Secrets (GitHub)  | `IOS_DISTRIBUTION_CERTIFICATE_BASE64`, `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`             |
-| Provisioning Profiles     | `IOS_PROVISIONING_PROFILE_APP_BASE64`, `..._NSE_BASE64`, `..._WIDGET_BASE64`               |
+| Signing Secrets (GitHub)  | `IOS_DEVELOPMENT_TEAM`, `IOS_DISTRIBUTION_CERT_P12_BASE64`, `IOS_DISTRIBUTION_CERT_PASSWORD` |
+| Provisioning Profiles     | Managed automatically via Xcode `-allowProvisioningUpdates` + App Store Connect API Key    |
 | App Store Connect API Key | `APP_STORE_CONNECT_API_KEY_BASE64`, `APP_STORE_CONNECT_KEY_ID`, `..._ISSUER_ID`            |
-| Secret Hygiene            | Temporary keychain, profiles, and `.p8` key are deleted in `if: always()`                  |
+| Secret Hygiene            | Temporary keychain and `.p8` key are deleted in `if: always()`                             |

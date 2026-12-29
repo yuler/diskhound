@@ -1,0 +1,12 @@
+[Unit]
+Description=Diskhound disk headroom monitor daemon
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/diskhound daemon run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
