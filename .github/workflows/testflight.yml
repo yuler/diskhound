@@ -59,7 +59,7 @@ jobs:
         id: version
         run: |
           MARKETING_VERSION="${{ inputs.marketing_version || '0.1.0' }}"
-          BUILD_NUMBER="$(date -u +%Y%m%d%H%M%S)"
+          BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
           echo "marketing=${MARKETING_VERSION}" >> "$GITHUB_OUTPUT"
           echo "build=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "Resolved version: ${MARKETING_VERSION} (${BUILD_NUMBER})"
