@@ -15,10 +15,6 @@ permissions:
   contents: read
   pull-requests: write
 
-concurrency:
-  group: testflight-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
   testflight:
     name: Build & Upload iOS TestFlight
@@ -32,8 +28,14 @@ jobs:
           (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'testflight'))
         )
       )
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
+    # Serialize every TestFlight upload (workflow_dispatch and all PRs) so build
+    # numbers are assigned one run at a time, in order.
+    concurrency:
+      group: testflight
+      cancel-in-progress: false
+      queue: max
     steps:
       - name: Check Xcode and iOS SDK
         run: |
@@ -57,7 +59,7 @@ jobs:
         id: version
         run: |
           MARKETING_VERSION="${{ inputs.marketing_version || '0.1.0' }}"
-          BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
+          BUILD_NUMBER="$(date -u +%Y%m%d%H%M%S)"
           echo "marketing=${MARKETING_VERSION}" >> "$GITHUB_OUTPUT"
           echo "build=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "Resolved version: ${MARKETING_VERSION} (${BUILD_NUMBER})"
