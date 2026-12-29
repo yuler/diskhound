@@ -61,7 +61,7 @@ jobs:
 
       - name: Run Swift tests
         env:
-          DISKHOUND_CLI_PATH: ../cli/target/debug/diskhound
+          DISKHOUND_CLI_PATH: ${{ github.workspace }}/cli/target/debug/diskhound
         run: swift test
 
       - name: Build Swift targets

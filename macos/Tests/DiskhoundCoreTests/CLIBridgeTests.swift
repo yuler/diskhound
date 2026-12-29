@@ -230,12 +230,14 @@ final class CLIBridgeTests: XCTestCase {
 
     func testRealCLIBinaryContracts() async throws {
         let envPath = ProcessInfo.processInfo.environment["DISKHOUND_CLI_PATH"]
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         let repoFallback = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // DiskhoundCoreTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // macos
             .deletingLastPathComponent() // repo root
             .appendingPathComponent("cli/target/debug/diskhound")
+            .standardizedFileURL
             .path
 
         let binaryPath: String? = [envPath, repoFallback].compactMap { $0 }.first {
