@@ -49,7 +49,7 @@ jobs:
             shared=true
             ios=true
           else
-            changed=$(git diff --name-only "${BASE_SHA}...HEAD" || git diff --name-only "${BASE_SHA}" HEAD)
+            changed=$(git -c core.quotePath=false diff --name-only --no-renames "${BASE_SHA}...HEAD" || git -c core.quotePath=false diff --name-only --no-renames "${BASE_SHA}" HEAD)
             echo "Changed files:"
             echo "$changed"
             while IFS= read -r file; do
@@ -59,7 +59,7 @@ jobs:
                   cli=true; macos=true; shared=true; ios=true ;;
                 cli/*)
                   cli=true; macos=true ;;
-                macos/*|scripts/release/*)
+                macos/*|scripts/release/*|scripts/macos-bundle.sh)
                   macos=true ;;
                 shared/*)
                   shared=true; ios=true ;;
