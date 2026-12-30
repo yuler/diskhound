@@ -16,6 +16,11 @@ Column {
   property color urgent: Color.urgent
   property color dim: Qt.darker(foreground, 1.45)
   property string fontFamily: Style.font.family
+  property string unitMode: "decimal"
+  property int maxItems: 6
+  property bool showManageLink: false
+
+  signal manageRequested()
 
   spacing: Style.space(6)
 
@@ -26,7 +31,7 @@ Column {
   readonly property var visibleDirs: {
     var list = Array.isArray(directories) ? directories : []
     var out = []
-    for (var i = 0; i < list.length && out.length < 6; i++) {
+    for (var i = 0; i < list.length && out.length < root.maxItems; i++) {
       if (list[i] && list[i].exists) out.push(list[i])
     }
     return out
@@ -39,13 +44,33 @@ Column {
     return Number(dir.currentBytes || 0) >= warnMB * 1000000
   }
 
-  Text {
-    textFormat: Text.PlainText
-    text: root.t("dirs.title")
-    color: root.dim
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.caption
-    font.bold: true
+  RowLayout {
+    width: parent.width
+    spacing: Style.space(6)
+
+    Text {
+      textFormat: Text.PlainText
+      text: root.t("dirs.title")
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      font.bold: true
+      Layout.fillWidth: true
+    }
+
+    Text {
+      visible: root.showManageLink
+      textFormat: Text.PlainText
+      text: root.t("action.manage")
+      color: root.accent
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.manageRequested()
+      }
+    }
   }
 
   Text {
@@ -102,25 +127,25 @@ Column {
       Text {
         textFormat: Text.PlainText
         text: modelData.hasBaseline
-          ? Helpers.formatSignedDelta(deltaBytes)
+          ? Helpers.formatSignedDelta(deltaBytes, root.unitMode)
           : root.t("dirs.noBaseline")
         color: !modelData.hasBaseline
           ? root.dim
-          : (deltaBytes > 1000 ? "#f59e0b" : (deltaBytes < -1000 ? root.accent : root.dim))
+          : (deltaBytes > 1000 ? Helpers.ZONE_WARNING : (deltaBytes < -1000 ? Helpers.ZONE_OK : root.dim))
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
         horizontalAlignment: Text.AlignRight
-        Layout.minimumWidth: Style.space(64)
+        Layout.minimumWidth: Style.space(60)
       }
 
       Text {
         textFormat: Text.PlainText
-        text: Helpers.formatBytes(modelData.currentBytes)
+        text: Helpers.formatBytes(modelData.currentBytes, root.unitMode)
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
         horizontalAlignment: Text.AlignRight
-        Layout.minimumWidth: Style.space(62)
+        Layout.minimumWidth: Style.space(58)
       }
     }
   }

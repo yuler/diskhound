@@ -15,6 +15,7 @@ Column {
   property color dim: Qt.darker(foreground, 1.45)
   property string fontFamily: Style.font.family
   property string level: "ok"
+  property string unitMode: "decimal"
 
   spacing: Style.space(6)
 
@@ -37,7 +38,7 @@ Column {
     return { count: list.length, min: minV, max: maxV, delta: last - first }
   }
 
-  readonly property color lineColor: Helpers.badgeColor(level, accent, urgent)
+  readonly property color lineColor: Helpers.zoneColor(level)
 
   onSamplesChanged: chartCanvas.requestPaint()
   onLineColorChanged: chartCanvas.requestPaint()
@@ -59,8 +60,8 @@ Column {
     Text {
       visible: root.stats.count >= 2
       textFormat: Text.PlainText
-      text: Helpers.formatSignedDelta(root.stats.delta)
-      color: root.stats.delta < 0 ? root.urgent : root.accent
+      text: Helpers.formatSignedDelta(root.stats.delta, root.unitMode)
+      color: root.stats.delta < 0 ? Helpers.ZONE_CRITICAL : Helpers.ZONE_OK
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
       font.bold: true
@@ -117,7 +118,6 @@ Column {
           span = maxV - minV
         }
 
-        // Subtle horizontal baseline
         ctx.strokeStyle = Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
         ctx.lineWidth = 1
         ctx.beginPath()
@@ -125,7 +125,6 @@ Column {
         ctx.lineTo(padX + plotW, padTop + plotH)
         ctx.stroke()
 
-        // Area fill
         var grad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH)
         grad.addColorStop(0.0, Qt.rgba(root.lineColor.r, root.lineColor.g, root.lineColor.b, 0.28))
         grad.addColorStop(1.0, Qt.rgba(root.lineColor.r, root.lineColor.g, root.lineColor.b, 0.02))
@@ -144,7 +143,6 @@ Column {
         ctx.fillStyle = grad
         ctx.fill()
 
-        // Trajectory stroke
         ctx.beginPath()
         for (var j = 0; j < list.length; j++) {
           var sx = padX + (j / (list.length - 1)) * plotW
@@ -169,7 +167,7 @@ Column {
 
     Text {
       textFormat: Text.PlainText
-      text: root.t("chart.min").arg(Helpers.formatBytes(root.stats.min))
+      text: root.t("chart.min").arg(Helpers.formatBytes(root.stats.min, root.unitMode))
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
@@ -179,7 +177,7 @@ Column {
 
     Text {
       textFormat: Text.PlainText
-      text: root.t("chart.max").arg(Helpers.formatBytes(root.stats.max))
+      text: root.t("chart.max").arg(Helpers.formatBytes(root.stats.max, root.unitMode))
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
