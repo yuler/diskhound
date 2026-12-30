@@ -15,10 +15,6 @@ permissions:
   contents: read
   pull-requests: write
 
-concurrency:
-  group: testflight-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
   testflight:
     name: Build & Upload iOS TestFlight
@@ -32,8 +28,14 @@ jobs:
           (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'testflight'))
         )
       )
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
+    # Serialize every TestFlight upload (workflow_dispatch and all PRs) so build
+    # numbers are assigned one run at a time, in order.
+    concurrency:
+      group: testflight
+      cancel-in-progress: false
+      queue: max
     steps:
       - name: Check Xcode and iOS SDK
         run: |
