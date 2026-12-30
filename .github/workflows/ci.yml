@@ -15,13 +15,76 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect Apple CI scope
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.filter.outputs.cli }}
+      macos: ${{ steps.filter.outputs.macos }}
+      shared: ${{ steps.filter.outputs.shared }}
+      ios: ${{ steps.filter.outputs.ios }}
+      any_apple: ${{ steps.filter.outputs.any_apple }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute affected Apple checks
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          cli=false
+          macos=false
+          shared=false
+          ios=false
+
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            cli=true
+            macos=true
+            shared=true
+            ios=true
+          else
+            changed=$(git -c core.quotePath=false diff --name-only --no-renames "${BASE_SHA}...HEAD" || git -c core.quotePath=false diff --name-only --no-renames "${BASE_SHA}" HEAD)
+            echo "Changed files:"
+            echo "$changed"
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                .github/workflows/ci.yml|spec/*)
+                  cli=true; macos=true; shared=true; ios=true ;;
+                cli/*)
+                  cli=true; macos=true ;;
+                macos/*|scripts/release/*|scripts/macos-bundle.sh)
+                  macos=true ;;
+                shared/*)
+                  shared=true; ios=true ;;
+                ios/*)
+                  ios=true ;;
+              esac
+            done <<< "$changed"
+          fi
+
+          any_apple=false
+          if [ "$cli" = "true" ] || [ "$macos" = "true" ] || [ "$shared" = "true" ] || [ "$ios" = "true" ]; then
+            any_apple=true
+          fi
+
+          {
+            echo "cli=$cli"
+            echo "macos=$macos"
+            echo "shared=$shared"
+            echo "ios=$ios"
+            echo "any_apple=$any_apple"
+          } >> "$GITHUB_OUTPUT"
+
   cli:
-    name: CLI (Rust fmt, clippy & test - ${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-15]
-    runs-on: ${{ matrix.os }}
+    name: CLI (Rust fmt, clippy & test - ubuntu-latest)
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: cli
@@ -43,35 +106,83 @@ jobs:
       - name: Run tests
         run: cargo test
 
-  macos:
-    name: macOS (Swift build & test)
+  apple:
+    name: Apple (CLI, macOS, Shared & iOS)
+    needs: changes
+    if: needs.changes.outputs.any_apple == 'true'
     runs-on: macos-15
-    defaults:
-      run:
-        working-directory: macos
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Swift version
-        run: swift --version
+      - name: CLI (Rust toolchain, fmt, clippy & test)
+        if: needs.changes.outputs.cli == 'true'
+        working-directory: cli
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
 
-      - name: Build Rust CLI for tests and app bundle
-        run: cargo build --manifest-path ../cli/Cargo.toml
+      - name: Shared (DiskhoundSync Swift build & test)
+        if: needs.changes.outputs.shared == 'true'
+        working-directory: shared
+        run: |
+          swift --version
+          swift test
+          swift build
 
-      - name: Run Swift tests
+      - name: macOS (Swift build, test & Sparkle smoke test)
+        if: needs.changes.outputs.macos == 'true'
+        working-directory: macos
         env:
           DISKHOUND_CLI_PATH: ${{ github.workspace }}/cli/target/debug/diskhound
-        run: swift test
-
-      - name: Build Swift targets
-        run: swift build
-
-      - name: Exercise a signed Sparkle delta with a disposable key
         run: |
+          swift --version
+          cargo build --manifest-path ../cli/Cargo.toml
+          swift test
+          swift build
           tools=$(find .build/artifacts -name generate_appcast -type f -print -quit)
           test -x "$tools"
           SPARKLE_BIN="$(dirname "$tools")" bash ../scripts/release/smoke.sh "$(swift build --show-bin-path)" "../cli/target/debug/diskhound"
+
+      - name: iOS (XcodeGen build & test)
+        if: needs.changes.outputs.ios == 'true'
+        working-directory: ios
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          for runtime, devices in sorted(data.get("devices", {}).items(), reverse=True):
+              if "iOS" not in runtime:
+                  continue
+              for dev in devices:
+                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
+                      print(dev["udid"])
+                      sys.exit(0)
+          ')
+          if [ -n "$SIM_ID" ]; then
+            echo "Testing on iOS Simulator UDID: $SIM_ID"
+            xcodebuild test \
+              -project DiskhoundIOS.xcodeproj \
+              -scheme DiskhoundIOS \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO
+          else
+            echo "No iPhone simulator UDID found; falling back to generic iOS Simulator build"
+            xcodebuild build \
+              -project DiskhoundIOS.xcodeproj \
+              -scheme DiskhoundIOS \
+              -destination "generic/platform=iOS Simulator" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO
+          fi
 
   website:
     name: Website (typecheck & build)
@@ -96,25 +207,6 @@ jobs:
 
       - name: Build
         run: bun run build
-
-  shared:
-    name: Shared (DiskhoundSync Swift build & test)
-    runs-on: macos-15
-    defaults:
-      run:
-        working-directory: shared
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Swift version
-        run: swift --version
-
-      - name: Run Swift tests
-        run: swift test
-
-      - name: Build Swift package
-        run: swift build
 
   relay:
     name: Relay (typecheck & test)
@@ -161,53 +253,3 @@ jobs:
         run: |
           for script in scripts/*.sh scripts/lib/*.sh scripts/release/*.sh; do bash -n "$script"; done
           python3 -B -m unittest discover -s scripts/release
-
-  ios:
-    name: iOS (XcodeGen build & test)
-    runs-on: macos-15
-    defaults:
-      run:
-        working-directory: ios
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install XcodeGen
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
-          fi
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Build and run iOS unit tests
-        run: |
-          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          data = json.load(sys.stdin)
-          for runtime, devices in sorted(data.get("devices", {}).items(), reverse=True):
-              if "iOS" not in runtime:
-                  continue
-              for dev in devices:
-                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
-                      print(dev["udid"])
-                      sys.exit(0)
-          ')
-          if [ -n "$SIM_ID" ]; then
-            echo "Testing on iOS Simulator UDID: $SIM_ID"
-            xcodebuild test \
-              -project DiskhoundIOS.xcodeproj \
-              -scheme DiskhoundIOS \
-              -destination "platform=iOS Simulator,id=$SIM_ID" \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO
-          else
-            echo "No iPhone simulator UDID found; falling back to generic iOS Simulator build"
-            xcodebuild build \
-              -project DiskhoundIOS.xcodeproj \
-              -scheme DiskhoundIOS \
-              -destination "generic/platform=iOS Simulator" \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO
-          fi
