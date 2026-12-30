@@ -1,15 +1,20 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "Helpers.js" as Helpers
 
-// Manages diskhound CLI discovery, one-shot --json commands, and live
-// daemon.sock NDJSON event streaming via daemon_bridge.py.
+// Manages diskhound CLI discovery, --json commands, config/recipe persistence,
+// remote E2EE actions, and live daemon.sock streaming via daemon_bridge.py.
 Item {
   id: root
 
   property string pluginDir: ""
   property string customCliPath: ""
   property bool panelOpen: false
+
+  // Local UI preferences (persisted in ~/.config/diskhound/omarchy-ui.json)
+  property bool showSpaceInBar: true
+  property string unitMode: "decimal" // "decimal" (GB) | "binary" (GiB)
 
   // CLI discovery
   property string cliPath: ""
@@ -20,6 +25,10 @@ Item {
   // Daemon state
   property bool daemonConnected: false
   property var daemonStatus: null
+
+  // Config & paths
+  property var config: null
+  property var configPaths: ({})
 
   // Snapshot & status state
   property string level: "ok"
@@ -33,16 +42,28 @@ Item {
   property var historySamples: []
   property var cleanupRecipes: []
 
+  // Remote E2EE state
+  property var remoteStatus: null
+  property var remoteDevices: []
+  property string remotePairingUri: ""
+  property var remoteQrMatrix: []
+  property string remoteMessage: ""
+  property bool remoteBusy: false
+
   // Action states
   property bool scanning: false
   property bool loadingCleanups: false
+  property bool savingConfig: false
   property string runningRecipeId: ""
   property var recipeFeedback: ({})
   property string lastError: ""
 
   signal stateUpdated()
 
-  Component.onCompleted: checkCli()
+  Component.onCompleted: {
+    loadUiPrefs()
+    checkCli()
+  }
 
   onCustomCliPathChanged: {
     if (cliChecked) checkCli()
@@ -54,7 +75,6 @@ Item {
     }
   }
 
-  // Fallback periodic refresh when the daemon socket is not connected.
   Timer {
     id: fallbackPollTimer
     interval: 60000
@@ -77,7 +97,6 @@ Item {
     }
   }
 
-  // Long-lived Unix socket NDJSON watcher (daemon_bridge.py)
   Process {
     id: bridgeProc
     command: ["python3", "-u", root.pluginDir + "/daemon_bridge.py"]
@@ -134,50 +153,7 @@ Item {
     }
   }
 
-  // --- CLI discovery ---
-
-  Process {
-    id: probeProc
-    running: false
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var found = String(text || "").trim()
-        root.cliChecked = true
-        if (found.length > 0) {
-          root.cliPath = found
-          root.cliAvailable = true
-          root.cliError = ""
-          root.refreshAll()
-        } else {
-          root.cliPath = ""
-          root.cliAvailable = false
-          root.cliError = "diskhound CLI not found"
-        }
-      }
-    }
-    stderr: StdioCollector { waitForEnd: true }
-  }
-
-  function checkCli() {
-    if (probeProc.running) return
-    var custom = String(root.customCliPath || "").trim()
-    var devRelease = root.pluginDir + "/../../cli/target/release/diskhound"
-    var devDebug = root.pluginDir + "/../../cli/target/debug/diskhound"
-    var script = [
-      'for cand in "$1" "$(command -v diskhound 2>/dev/null || true)" "$HOME/.local/bin/diskhound" "$HOME/.cargo/bin/diskhound" "$2" "$3"; do',
-      '  if [ -n "$cand" ] && [ -x "$cand" ]; then',
-      '    printf "%s" "$cand"',
-      '    exit 0',
-      '  fi',
-      'done',
-      'exit 1'
-    ].join("\n")
-    probeProc.command = ["sh", "-c", script, "diskhound-probe", custom, devRelease, devDebug]
-    probeProc.running = true
-  }
-
-  // --- One-shot CLI runner ---
+  // --- Generic one-shot Process runner ---
 
   Component {
     id: oneshotComponent
@@ -200,7 +176,6 @@ Item {
         var err = proc.errText.trim()
         proc.destroy()
         if (!cb) return
-
         var parsed = null
         if (out.length > 0) {
           try { parsed = JSON.parse(out) } catch (e) {}
@@ -214,19 +189,81 @@ Item {
     }
   }
 
-  function runCli(args, callback) {
-    if (!root.cliAvailable || !root.cliPath) {
-      if (callback) callback({ exitCode: -1, message: root.cliError || "diskhound CLI not found" }, null, "")
-      return
-    }
+  function runCommand(cmdArray, callback) {
     var p = oneshotComponent.createObject(root, {
-      command: [root.cliPath].concat(args),
+      command: cmdArray,
       callback: callback || null
     })
     if (p) p.running = true
   }
 
-  // --- Data refresh operations ---
+  function runCli(args, callback) {
+    if (!root.cliAvailable || !root.cliPath) {
+      if (callback) callback({ exitCode: -1, message: root.cliError || "diskhound CLI not found" }, null, "")
+      return
+    }
+    runCommand([root.cliPath].concat(args), callback)
+  }
+
+  function runCliWithStdin(args, stdinText, callback) {
+    if (!root.cliAvailable || !root.cliPath) {
+      if (callback) callback({ exitCode: -1, message: root.cliError || "diskhound CLI not found" }, null, "")
+      return
+    }
+    var script = 'bin="$1"; payload="$2"; shift 2; printf "%s" "$payload" | "$bin" "$@"'
+    runCommand(["sh", "-c", script, "dh-stdin", root.cliPath, String(stdinText || "")].concat(args), callback)
+  }
+
+  // --- UI preferences (~/.config/diskhound/omarchy-ui.json) ---
+
+  function loadUiPrefs() {
+    runCommand(["sh", "-c", 'cat "${XDG_CONFIG_HOME:-$HOME/.config}/diskhound/omarchy-ui.json" 2>/dev/null || echo "{}"'], function(err, data) {
+      if (err || !data || typeof data !== "object") return
+      if (typeof data.showSpaceInBar === "boolean") root.showSpaceInBar = data.showSpaceInBar
+      if (data.unitMode === "binary" || data.unitMode === "decimal") root.unitMode = data.unitMode
+    })
+  }
+
+  function saveUiPrefs(nextShowSpace, nextUnitMode) {
+    root.showSpaceInBar = Boolean(nextShowSpace)
+    root.unitMode = nextUnitMode === "binary" ? "binary" : "decimal"
+    var payload = JSON.stringify({ showSpaceInBar: root.showSpaceInBar, unitMode: root.unitMode })
+    var script = 'dir="${XDG_CONFIG_HOME:-$HOME/.config}/diskhound"; mkdir -p "$dir"; printf "%s" "$1" > "$dir/omarchy-ui.json"'
+    runCommand(["sh", "-c", script, "dh-prefs", payload], null)
+  }
+
+  // --- CLI discovery ---
+
+  function checkCli() {
+    var custom = String(root.customCliPath || "").trim()
+    var devRelease = root.pluginDir + "/../../cli/target/release/diskhound"
+    var devDebug = root.pluginDir + "/../../cli/target/debug/diskhound"
+    var script = [
+      'for cand in "$1" "$(command -v diskhound 2>/dev/null || true)" "$HOME/.local/bin/diskhound" "$HOME/.cargo/bin/diskhound" "$2" "$3"; do',
+      '  if [ -n "$cand" ] && [ -x "$cand" ]; then',
+      '    printf "%s" "$cand"',
+      '    exit 0',
+      '  fi',
+      'done',
+      'exit 1'
+    ].join("\n")
+    runCommand(["sh", "-c", script, "diskhound-probe", custom, devRelease, devDebug], function(err, _parsed, out) {
+      root.cliChecked = true
+      var found = String(out || "").trim()
+      if (!err && found.length > 0) {
+        root.cliPath = found
+        root.cliAvailable = true
+        root.cliError = ""
+        root.refreshAll()
+      } else {
+        root.cliPath = ""
+        root.cliAvailable = false
+        root.cliError = "diskhound CLI not found"
+      }
+    })
+  }
+
+  // --- Data refresh ---
 
   function refreshAll() {
     refreshConfig()
@@ -237,6 +274,7 @@ Item {
   }
 
   function refreshPanel() {
+    refreshConfig()
     refreshStatus()
     refreshDaemonStatus()
     refreshHistory()
@@ -245,7 +283,14 @@ Item {
 
   function refreshConfig() {
     runCli(["config", "--json"], function(err, data) {
-      if (err || !data || !data.config) return
+      if (err || !data) return
+      if (data.paths && typeof data.paths === "object") {
+        root.configPaths = data.paths
+      }
+      if (!data.config) return
+      root.config = data.config
+      if (typeof data.config.warningGB === "number") root.warningGB = data.config.warningGB
+      if (typeof data.config.criticalGB === "number") root.criticalGB = data.config.criticalGB
       var dirs = Array.isArray(data.config.watchedDirectories) ? data.config.watchedDirectories : []
       var map = {}
       for (var i = 0; i < dirs.length; i++) {
@@ -255,6 +300,24 @@ Item {
         }
       }
       root.dirWarnMap = map
+    })
+  }
+
+  function saveConfig(nextConfig, callback) {
+    if (!nextConfig || !root.cliAvailable) return
+    root.savingConfig = true
+    var jsonStr = JSON.stringify(nextConfig)
+    runCliWithStdin(["config", "--set-json"], jsonStr, function(err) {
+      root.savingConfig = false
+      if (err) {
+        root.lastError = err.message
+      } else {
+        root.lastError = ""
+        root.config = nextConfig
+        root.refreshConfig()
+        root.refreshStatus()
+      }
+      if (callback) callback(err)
     })
   }
 
@@ -279,19 +342,15 @@ Item {
 
   function refreshHistory() {
     runCli(["history", "--hours", "24", "--json"], function(err, data) {
-      if (!err && Array.isArray(data)) {
-        root.historySamples = data
-      }
+      if (!err && Array.isArray(data)) root.historySamples = data
     })
   }
 
   function refreshCleanups() {
     root.loadingCleanups = true
-    runCli(["clean", "--json"], function(err, data) {
+    runCli(["clean", "--estimate", "--json"], function(err, data) {
       root.loadingCleanups = false
-      if (!err && Array.isArray(data)) {
-        root.cleanupRecipes = data
-      }
+      if (!err && Array.isArray(data)) root.cleanupRecipes = data
     })
   }
 
@@ -303,6 +362,13 @@ Item {
           root.daemonConnected = true
         }
       }
+    })
+  }
+
+  function restartDaemon() {
+    runCommand(["systemctl", "--user", "restart", "diskhound.service"], function() {
+      root.refreshDaemonStatus()
+      root.refreshStatus()
     })
   }
 
@@ -326,9 +392,45 @@ Item {
     })
   }
 
-  function runCleanup(recipeId) {
-    var id = String(recipeId || "")
-    if (!id || root.runningRecipeId !== "" || !root.cliAvailable) return
+  // --- Cleanups execution & persistence ---
+
+  function runCleanup(recipe) {
+    if (!recipe || !recipe.id || root.runningRecipeId !== "" || !root.cliAvailable) return
+    var id = String(recipe.id)
+    var cmd = String(recipe.command || "")
+
+    // Sudo recipes need a TTY for password prompt: launch in Omarchy terminal window.
+    if (Helpers.requiresSudo(cmd)) {
+      var runner = 'printf "Running: %s\\n\\n" "$1"; sh -c "$1"; ec=$?; printf "\\n--- Exit code: %d (press Enter to close) ---" "$ec"; read -r _'
+      var launch = [
+        'if command -v xdg-terminal-exec >/dev/null 2>&1; then',
+        '  xdg-terminal-exec sh -c "$1" _ "$2"',
+        'elif command -v ghostty >/dev/null 2>&1; then',
+        '  ghostty -e sh -c "$1" _ "$2"',
+        'elif command -v alacritty >/dev/null 2>&1; then',
+        '  alacritty -e sh -c "$1" _ "$2"',
+        'elif command -v kitty >/dev/null 2>&1; then',
+        '  kitty sh -c "$1" _ "$2"',
+        'else',
+        '  exit 127',
+        'fi'
+      ].join("\n")
+      runCommand(["sh", "-c", launch, "dh-term", runner, cmd], function(err) {
+        var next = Object.assign({}, root.recipeFeedback)
+        next[id] = {
+          ok: !err,
+          exitCode: err ? err.exitCode : 0,
+          duration: 0,
+          terminal: true,
+          message: err ? err.message : ""
+        }
+        root.recipeFeedback = next
+        root.refreshStatus()
+        root.refreshCleanups()
+      })
+      return
+    }
+
     root.runningRecipeId = id
     runCli(["clean", "--run", id, "--json"], function(err, data) {
       root.runningRecipeId = ""
@@ -352,6 +454,158 @@ Item {
       root.recipeFeedback = next
       root.refreshStatus()
       root.refreshCleanups()
+    })
+  }
+
+  function saveRecipes(recipesArray, callback) {
+    if (!Array.isArray(recipesArray) || !root.cliAvailable) return
+    runCliWithStdin(["clean", "--save-json"], JSON.stringify(recipesArray), function(err) {
+      if (err) {
+        root.lastError = err.message
+      } else {
+        root.lastError = ""
+        root.refreshCleanups()
+      }
+      if (callback) callback(err)
+    })
+  }
+
+  // --- OS helpers ---
+
+  function openPath(path) {
+    if (!path) return
+    runCommand(["xdg-open", String(path)], null)
+  }
+
+  function copyToClipboard(text) {
+    if (!text) return
+    var script = 'if command -v wl-copy >/dev/null 2>&1; then printf "%s" "$1" | wl-copy; elif command -v xclip >/dev/null 2>&1; then printf "%s" "$1" | xclip -selection clipboard; fi'
+    runCommand(["sh", "-c", script, "dh-copy", String(text)], null)
+  }
+
+  // --- Remote E2EE sync ---
+
+  function refreshRemote() {
+    if (!root.cliAvailable) return
+    root.remoteBusy = true
+    runCli(["remote", "status", "--json"], function(err, data) {
+      root.remoteBusy = false
+      if (!err && data && typeof data === "object") {
+        root.remoteStatus = data
+        if (data.paired === true) {
+          root.refreshRemoteDevices()
+        } else {
+          root.remoteDevices = []
+        }
+      }
+    })
+  }
+
+  function refreshRemoteDevices() {
+    runCli(["remote", "devices", "--json"], function(err, data) {
+      if (!err && Array.isArray(data)) {
+        root.remoteDevices = data
+      } else if (!err && data && Array.isArray(data.devices)) {
+        root.remoteDevices = data.devices
+      }
+    })
+  }
+
+  function _renderQrForUri(uri) {
+    root.remotePairingUri = String(uri || "")
+    root.remoteQrMatrix = []
+    if (!root.remotePairingUri) return
+    runCommand(["python3", root.pluginDir + "/qr_helper.py", root.remotePairingUri], function(err, data) {
+      if (!err && data && data.ok === true && Array.isArray(data.rows)) {
+        root.remoteQrMatrix = data.rows
+      }
+    })
+  }
+
+  function createRemoteVault(relayUrl) {
+    if (root.remoteBusy || !root.cliAvailable) return
+    root.remoteBusy = true
+    root.remoteMessage = ""
+    var args = ["pair", "--init", "--json"]
+    if (relayUrl) args = ["pair", "--init", "--relay", String(relayUrl), "--json"]
+    runCli(args, function(err, data) {
+      root.remoteBusy = false
+      if (err) {
+        root.remoteMessage = err.message
+        return
+      }
+      if (data && data.pairingUri) root._renderQrForUri(data.pairingUri)
+      else if (data && data.uri) root._renderQrForUri(data.uri)
+      root.refreshConfig()
+      root.refreshRemote()
+    })
+  }
+
+  function joinRemoteVault(uri) {
+    var trimmed = String(uri || "").trim()
+    if (!trimmed || root.remoteBusy || !root.cliAvailable) return
+    root.remoteBusy = true
+    root.remoteMessage = ""
+    runCli(["pair", "--uri", trimmed, "--json"], function(err) {
+      root.remoteBusy = false
+      if (err) {
+        root.remoteMessage = err.message
+        return
+      }
+      root.remotePairingUri = ""
+      root.remoteQrMatrix = []
+      root.refreshConfig()
+      root.refreshRemote()
+    })
+  }
+
+  function mintRemotePairingUri() {
+    if (root.remoteBusy || !root.cliAvailable) return
+    root.remoteBusy = true
+    root.remoteMessage = ""
+    runCli(["remote", "pair-uri", "--json"], function(err, data) {
+      root.remoteBusy = false
+      if (err) {
+        root.remoteMessage = err.message
+        return
+      }
+      var uri = data ? (data.pairingUri || data.uri || "") : ""
+      if (uri) root._renderQrForUri(uri)
+    })
+  }
+
+  function syncRemoteNow() {
+    if (root.remoteBusy || !root.cliAvailable) return
+    root.remoteBusy = true
+    root.remoteMessage = ""
+    runCli(["remote", "sync", "--json"], function(err) {
+      root.remoteBusy = false
+      root.remoteMessage = err ? err.message : "Synced"
+      root.refreshRemote()
+    })
+  }
+
+  function revokeRemoteDevice(deviceId) {
+    if (!deviceId || root.remoteBusy || !root.cliAvailable) return
+    root.remoteBusy = true
+    runCli(["remote", "revoke", String(deviceId), "--json"], function(err) {
+      root.remoteBusy = false
+      if (err) root.remoteMessage = err.message
+      root.refreshRemoteDevices()
+    })
+  }
+
+  function unpairRemoteVault() {
+    if (root.remoteBusy || !root.cliAvailable) return
+    root.remoteBusy = true
+    root.remoteMessage = ""
+    runCli(["remote", "unpair", "--json"], function(err) {
+      root.remoteBusy = false
+      if (err) root.remoteMessage = err.message
+      root.remotePairingUri = ""
+      root.remoteQrMatrix = []
+      root.refreshConfig()
+      root.refreshRemote()
     })
   }
 }

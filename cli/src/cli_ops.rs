@@ -352,6 +352,7 @@ pub fn run_clean(
         struct RecipeSummary<'a> {
             recipe: &'a crate::config::CleanupRecipe,
             estimated_bytes: Option<i64>,
+            available: bool,
         }
         let items: Vec<RecipeSummary> = recipes
             .iter()
@@ -362,6 +363,7 @@ pub fn run_clean(
                 } else {
                     None
                 },
+                available: crate::cleanup_linux::is_recipe_tool_available(r),
             })
             .collect();
         return print_json(&items);

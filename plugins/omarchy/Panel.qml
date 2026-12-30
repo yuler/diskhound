@@ -7,6 +7,11 @@ import qs.Commons as Commons
 import qs.Ui
 import "Helpers.js" as Helpers
 
+// Streamlined Mac-parity topbar Popover:
+// - Header (hound icon + Diskhound + status dot + Settings shortcut)
+// - Capacity ring + headroom summary card
+// - Top watched directories leaderboard (compact)
+// - Footer actions (Scan + Open Dashboard)
 Panel {
   id: root
   moduleName: "diskhound"
@@ -24,22 +29,23 @@ Panel {
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  readonly property string unitMode: client ? client.unitMode : "decimal"
 
   function t(key) {
     return strings ? strings.t(key) : key
   }
 
-  function open() {
-    root.controller.show()
-  }
-
-  function close() {
-    root.controller.hide()
-  }
-
+  function open() { root.controller.show() }
+  function close() { root.controller.hide() }
   function toggle() {
     if (root.opened) root.close()
     else root.open()
+  }
+
+  function openDashboard(tab, section) {
+    if (hostWidget && typeof hostWidget.openDashboard === "function") {
+      hostWidget.openDashboard(tab || "home", section || "")
+    }
   }
 
   function switchPanel(direction) {
@@ -67,8 +73,13 @@ Panel {
     }
   }
 
-  readonly property string levelStr: client ? String(client.level || "ok") : "ok"
-  readonly property color statusBadgeColor: Helpers.badgeColor(levelStr, accent, urgent)
+  readonly property var gauge: Helpers.evaluateGauge(
+    client ? client.snapshot : null,
+    client ? client.warningGB : 10,
+    client ? client.criticalGB : 5
+  )
+  readonly property string levelStr: client ? String(client.level || gauge.level || "ok") : "ok"
+  readonly property color statusColor: Helpers.zoneColor(levelStr)
 
   KeyboardPanel {
     id: panel
@@ -77,8 +88,8 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(376))
-    contentHeight: panel.fittedContentHeight(contentCol.implicitHeight, Style.space(620))
+    contentWidth: panel.fittedContentWidth(Style.space(324))
+    contentHeight: panel.fittedContentHeight(contentCol.implicitHeight, Style.space(480))
 
     Item {
       id: keyCatcher
@@ -87,113 +98,144 @@ Panel {
       Keys.priority: Keys.BeforeItem
       Keys.onPressed: function(event) { root._handleKey(event) }
 
-      Flickable {
-        id: flickable
-        anchors.fill: parent
-        contentWidth: width
-        contentHeight: contentCol.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+      Column {
+        id: contentCol
+        width: parent.width
+        spacing: Style.space(10)
 
+        // --- Missing CLI state ---
         Column {
-          id: contentCol
-          width: flickable.width
+          visible: !client || !client.cliAvailable
+          width: parent.width
+          spacing: Style.space(8)
+
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.t("cli.missingTitle")
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.t("cli.missingBody")
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+          }
+
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.t("cli.missingHint")
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+
+          Button {
+            width: parent.width
+            text: root.t("action.recheck")
+            bordered: true
+            selected: true
+            foreground: root.foreground
+            accent: root.accent
+            fontFamily: root.fontFamily
+            onClicked: if (client) client.checkCli()
+          }
+        }
+
+        // --- Compact Mac-parity Popover ---
+        Column {
+          visible: client !== null && client.cliAvailable
+          width: parent.width
           spacing: Style.space(10)
 
-          // --- Missing CLI state ---
-          Column {
-            visible: !client || !client.cliAvailable
+          // 1. Header
+          RowLayout {
             width: parent.width
-            spacing: Style.space(8)
+            spacing: Style.space(7)
+
+            DiskhoundIcon {
+              iconSize: 20
+              appLogo: true
+              progress: root.gauge.progress
+              level: root.levelStr
+            }
 
             Text {
-              width: parent.width
               textFormat: Text.PlainText
-              text: root.t("cli.missingTitle")
-              color: root.urgent
+              text: "Diskhound"
+              color: root.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
               font.bold: true
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: root.t("cli.missingBody")
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              wrapMode: Text.WordWrap
+            Rectangle {
+              width: 7
+              height: 7
+              radius: 3.5
+              color: root.statusColor
             }
 
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              text: root.t("cli.missingHint")
-              color: root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-            }
+            Item { Layout.fillWidth: true }
 
             Button {
-              width: parent.width
-              text: root.t("action.recheck")
+              text: root.t("tab.settings")
               bordered: true
-              selected: true
               foreground: root.foreground
               accent: root.accent
               fontFamily: root.fontFamily
-              onClicked: if (client) client.checkCli()
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(8)
+              verticalPadding: Style.space(3)
+              onClicked: root.openDashboard("settings", "general")
             }
           }
 
-          // --- Main dashboard when CLI is available ---
-          Column {
-            visible: client !== null && client.cliAvailable
+          // 2. Capacity card
+          Rectangle {
             width: parent.width
-            spacing: Style.space(10)
+            implicitHeight: capRow.implicitHeight + Style.space(18)
+            radius: Math.max(6, Style.cornerRadius)
+            color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.05)
+            border.width: 1
+            border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
 
-            // 1. Overview header
             RowLayout {
-              width: parent.width
-              spacing: Style.space(6)
+              id: capRow
+              anchors.fill: parent
+              anchors.margins: Style.space(9)
+              spacing: Style.space(12)
+
+              CapacityRing {
+                ringSize: 68
+                usedPct: client && client.snapshot ? Helpers.usedPercentage(client.snapshot) : 0
+                level: root.levelStr
+                foreground: root.foreground
+                dim: root.dim
+                fontFamily: root.fontFamily
+              }
 
               Column {
                 Layout.fillWidth: true
-                spacing: Style.space(2)
+                spacing: Style.space(3)
 
-                RowLayout {
-                  spacing: Style.space(6)
-
-                  Text {
-                    textFormat: Text.PlainText
-                    text: client && client.snapshot
-                      ? Helpers.formatBytes(client.snapshot.hardAvailableBytes)
-                      : root.t("status.loading")
-                    color: root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.body + 4
-                    font.bold: true
-                  }
-
-                  Rectangle {
-                    implicitWidth: badgeText.implicitWidth + Style.space(10)
-                    implicitHeight: badgeText.implicitHeight + Style.space(4)
-                    radius: Math.min(3, Style.cornerRadius)
-                    color: Qt.rgba(root.statusBadgeColor.r, root.statusBadgeColor.g, root.statusBadgeColor.b, 0.2)
-
-                    Text {
-                      id: badgeText
-                      anchors.centerIn: parent
-                      textFormat: Text.PlainText
-                      text: root.t("status." + root.levelStr)
-                      color: root.statusBadgeColor
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                    }
-                  }
+                Text {
+                  textFormat: Text.PlainText
+                  text: client && client.snapshot
+                    ? Helpers.formatBytes(client.snapshot.hardAvailableBytes, root.unitMode)
+                    : root.t("status.loading")
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body + 3
+                  font.bold: true
                 }
 
                 Text {
@@ -201,139 +243,103 @@ Panel {
                   text: {
                     if (!client || !client.snapshot) return root.t("overview.available")
                     var vol = root.t("overview.volume").arg(String(client.snapshot.volumePath || "/"))
-                    var used = root.t("overview.used").arg(Helpers.usedPercentage(client.snapshot).toFixed(1))
-                    return vol + " · " + used
+                    var total = Helpers.formatBytes(client.snapshot.totalBytes, root.unitMode)
+                    return vol + " · " + total
                   }
                   color: root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.caption
                   elide: Text.ElideRight
-                }
-              }
-
-              Button {
-                text: (client && client.scanning) ? root.t("action.scanning") : root.t("action.scanNow")
-                enabled: client !== null && !client.scanning
-                bordered: true
-                foreground: root.foreground
-                accent: root.accent
-                fontFamily: root.fontFamily
-                fontSize: Style.font.caption
-                horizontalPadding: Style.space(8)
-                verticalPadding: Style.space(4)
-                onClicked: if (client) client.triggerScan()
-              }
-            }
-
-            // Secondary metrics strip (VM Swap + Daemon indicator)
-            RowLayout {
-              width: parent.width
-              spacing: Style.space(8)
-
-              RowLayout {
-                spacing: Style.space(5)
-
-                Rectangle {
-                  width: Style.space(6)
-                  height: Style.space(6)
-                  radius: width / 2
-                  color: (client && client.daemonConnected) ? root.accent : root.dim
+                  width: parent.width
                 }
 
-                Text {
-                  textFormat: Text.PlainText
-                  text: (client && client.daemonConnected)
-                    ? root.t("daemon.running")
-                    : root.t("daemon.stopped")
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
+                RowLayout {
+                  spacing: Style.space(5)
+                  Rectangle {
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: (client && client.daemonConnected) ? Helpers.ZONE_OK : root.dim
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    text: (client && client.daemonConnected)
+                      ? root.t("daemon.running")
+                      : root.t("daemon.stopped")
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
                 }
               }
-
-              Item { Layout.fillWidth: true }
-
-              Text {
-                visible: client !== null && client.snapshot !== null && Number(client.snapshot.vmSwapTotalBytes || 0) > 0
-                textFormat: Text.PlainText
-                text: (client && client.snapshot)
-                  ? root.t("overview.swap")
-                      .arg(Helpers.formatBytes(client.snapshot.vmSwapUsedBytes))
-                      .arg(Helpers.formatBytes(client.snapshot.vmSwapTotalBytes))
-                  : ""
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-              }
             }
+          }
 
-            Text {
-              visible: client !== null && client.lastError.length > 0
-              width: parent.width
-              textFormat: Text.PlainText
-              text: client ? client.lastError : ""
-              color: root.urgent
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
-            }
+          // 3. Compact Watched Directories leaderboard
+          DirectoriesCard {
+            width: parent.width
+            directories: client ? client.watchedDirectories : []
+            warnMap: client ? client.dirWarnMap : ({})
+            strings: root.strings
+            foreground: root.foreground
+            accent: root.accent
+            urgent: root.urgent
+            dim: root.dim
+            fontFamily: root.fontFamily
+            unitMode: root.unitMode
+            maxItems: 4
+            showManageLink: true
+            onManageRequested: root.openDashboard("settings", "directories")
+          }
 
-            PanelSeparator {
-              width: parent.width
-              foreground: root.foreground
-            }
+          PanelSeparator {
+            width: parent.width
+            foreground: root.foreground
+          }
 
-            // 2. 24h Headroom Trend Chart
-            HeadroomChart {
-              width: parent.width
-              samples: client ? client.historySamples : []
-              strings: root.strings
+          // 4. Footer actions (Scan + Cleanups + Home)
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(6)
+
+            Button {
+              text: (client && client.scanning) ? root.t("action.scanning") : root.t("action.scanNow")
+              enabled: client !== null && !client.scanning
+              bordered: true
               foreground: root.foreground
               accent: root.accent
-              urgent: root.urgent
-              dim: root.dim
               fontFamily: root.fontFamily
-              level: root.levelStr
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(8)
+              verticalPadding: Style.space(4)
+              onClicked: if (client) client.triggerScan()
             }
 
-            PanelSeparator {
-              width: parent.width
-              foreground: root.foreground
-            }
+            Item { Layout.fillWidth: true }
 
-            // 3. Watched Directories Leaderboard
-            DirectoriesCard {
-              width: parent.width
-              directories: client ? client.watchedDirectories : []
-              warnMap: client ? client.dirWarnMap : ({})
-              strings: root.strings
+            Button {
+              text: root.t("tab.cleanups")
+              bordered: true
               foreground: root.foreground
               accent: root.accent
-              urgent: root.urgent
-              dim: root.dim
               fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(8)
+              verticalPadding: Style.space(4)
+              onClicked: root.openDashboard("cleanups", "")
             }
 
-            PanelSeparator {
-              width: parent.width
-              foreground: root.foreground
-            }
-
-            // 4. One-Click Cleanup Recipes
-            CleanupsCard {
-              width: parent.width
-              recipes: client ? client.cleanupRecipes : []
-              runningRecipeId: client ? client.runningRecipeId : ""
-              feedbackMap: client ? client.recipeFeedback : ({})
-              strings: root.strings
+            Button {
+              text: root.t("tab.home") + " ↗"
+              bordered: true
+              selected: true
               foreground: root.foreground
               accent: root.accent
-              urgent: root.urgent
-              dim: root.dim
               fontFamily: root.fontFamily
-              onRunRequested: function(id) {
-                if (client) client.runCleanup(id)
-              }
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.openDashboard("home", "")
             }
           }
         }
