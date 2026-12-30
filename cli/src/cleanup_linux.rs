@@ -48,7 +48,9 @@ pub fn measure_linux_builtin(recipe: &CleanupRecipe) -> Option<CleanupEstimate> 
         }
         #[cfg(not(target_os = "macos"))]
         "docker-prune" => {
-            if let Some(output) = run_quiet("docker", &["system", "df", "--format", "{{.Reclaimable}}"]) {
+            if let Some(output) =
+                run_quiet("docker", &["system", "df", "--format", "{{.Reclaimable}}"])
+            {
                 return Some(parse_docker_reclaimable(&output));
             }
             Some(CleanupEstimate::Unknown)
@@ -215,7 +217,9 @@ mod tests {
             CleanupEstimate::Bytes((3.8 * 1024.0_f64.powi(3)).round() as i64)
         );
         assert_eq!(
-            parse_journalctl_usage("Archived and active journals take up 256.0M in the file system."),
+            parse_journalctl_usage(
+                "Archived and active journals take up 256.0M in the file system."
+            ),
             CleanupEstimate::Bytes(256 * 1024 * 1024)
         );
     }

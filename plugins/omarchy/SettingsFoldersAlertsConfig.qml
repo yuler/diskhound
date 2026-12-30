@@ -363,7 +363,7 @@ Flickable {
           model: [
             { label: "config.toml", key: "configFile" },
             { label: "cleanup.toml", key: "cleanupFile" },
-            { label: "history.db", key: "databaseFile" }
+            { label: "history.db", key: "historyDB" }
           ]
 
           RowLayout {
@@ -382,7 +382,7 @@ Flickable {
             }
 
             Button {
-              visible: modelData.key !== "databaseFile"
+              visible: modelData.key !== "historyDB"
               text: root.t("action.open")
               enabled: filePath.length > 0
               bordered: true; foreground: root.foreground; accent: root.accent; fontFamily: root.fontFamily; fontSize: Style.font.caption

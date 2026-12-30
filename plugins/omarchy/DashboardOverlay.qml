@@ -461,7 +461,22 @@ OverlayWindow {
         out.push(item)
       }
     }
-    if (!replaced) out.push(recipe)
+    if (!replaced) {
+      // A new recipe whose name slugifies to an existing id must not overwrite it.
+      var base = String(recipe.id)
+      var candidate = base
+      var n = 2
+      var taken = true
+      while (taken) {
+        taken = false
+        for (var j = 0; j < out.length; j++) {
+          if (String(out[j].id) === candidate) { taken = true; break }
+        }
+        if (taken) candidate = base + "-" + (n++)
+      }
+      if (candidate !== base) recipe = Object.assign({}, recipe, { id: candidate })
+      out.push(recipe)
+    }
     client.saveRecipes(out)
   }
 

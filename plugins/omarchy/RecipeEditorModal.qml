@@ -62,7 +62,7 @@ Rectangle {
     }
     var isNew = draft && draft.isNew === true
     var id = (!isNew && draft && draft.id) ? String(draft.id) : slugify(name)
-    root.saved({
+    var recipe = {
       id: id,
       name: name,
       description: descField.text.trim(),
@@ -70,7 +70,12 @@ Rectangle {
       targetPaths: paths,
       risk: root.riskValue,
       pinnedQuickAction: Boolean(draft && draft.pinnedQuickAction)
-    })
+    }
+    // Keep the per-recipe remote-control permission, which this form does not edit.
+    if (!isNew && draft && draft.allowRemote !== undefined && draft.allowRemote !== null) {
+      recipe.allowRemote = Boolean(draft.allowRemote)
+    }
+    root.saved(recipe)
   }
 
   MouseArea {

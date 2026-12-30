@@ -534,8 +534,10 @@ Item {
         root.remoteMessage = err.message
         return
       }
-      if (data && data.pairingUri) root._renderQrForUri(data.pairingUri)
-      else if (data && data.uri) root._renderQrForUri(data.uri)
+      // The CLI serializes this field as `pairingURI`.
+      var createdUri = data ? (data.pairingURI || data.pairingUri || data.uri || "") : ""
+      if (createdUri) root._renderQrForUri(createdUri)
+      else root.remoteMessage = "Pairing URI missing from CLI response"
       root.refreshConfig()
       root.refreshRemote()
     })
@@ -546,7 +548,8 @@ Item {
     if (!trimmed || root.remoteBusy || !root.cliAvailable) return
     root.remoteBusy = true
     root.remoteMessage = ""
-    runCli(["pair", "--uri", trimmed, "--json"], function(err) {
+    // `pair` takes the pairing URI as a positional argument (no --uri flag).
+    runCli(["pair", "--json", "--", trimmed], function(err) {
       root.remoteBusy = false
       if (err) {
         root.remoteMessage = err.message
@@ -569,8 +572,10 @@ Item {
         root.remoteMessage = err.message
         return
       }
-      var uri = data ? (data.pairingUri || data.uri || "") : ""
+      // The CLI serializes this field as `pairingURI`.
+      var uri = data ? (data.pairingURI || data.pairingUri || data.uri || "") : ""
       if (uri) root._renderQrForUri(uri)
+      else root.remoteMessage = "Pairing URI missing from CLI response"
     })
   }
 
