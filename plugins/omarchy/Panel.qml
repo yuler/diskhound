@@ -215,8 +215,12 @@ Panel {
               spacing: Style.space(12)
 
               CapacityRing {
-                ringSize: 68
-                usedPct: client && client.snapshot ? Helpers.usedPercentage(client.snapshot) : 0
+                ringSize: 78
+                progress: root.gauge.progress
+                valueText: client && client.snapshot
+                  ? Helpers.formatBytes(client.snapshot.hardAvailableBytes, root.unitMode)
+                  : "—"
+                subtitle: root.t("overview.freeSpace")
                 level: root.levelStr
                 foreground: root.foreground
                 dim: root.dim
@@ -227,15 +231,37 @@ Panel {
                 Layout.fillWidth: true
                 spacing: Style.space(3)
 
-                Text {
-                  textFormat: Text.PlainText
-                  text: client && client.snapshot
-                    ? Helpers.formatBytes(client.snapshot.hardAvailableBytes, root.unitMode)
-                    : root.t("status.loading")
-                  color: root.foreground
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body + 3
-                  font.bold: true
+                RowLayout {
+                  spacing: Style.space(6)
+                  Text {
+                    textFormat: Text.PlainText
+                    text: client && client.snapshot
+                      ? root.t("overview.used").arg(Math.round(Helpers.usedPercentage(client.snapshot)))
+                      : root.t("status.loading")
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.body + 1
+                    font.bold: true
+                  }
+
+                  Rectangle {
+                    visible: client !== null && client.snapshot !== null
+                    implicitWidth: popBadgeLbl.implicitWidth + 6
+                    implicitHeight: popBadgeLbl.implicitHeight + 2
+                    radius: 3
+                    color: Qt.rgba(root.statusColor.r, root.statusColor.g, root.statusColor.b, 0.2)
+
+                    Text {
+                      id: popBadgeLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: root.t("status." + root.levelStr)
+                      color: root.statusColor
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+                  }
                 }
 
                 Text {

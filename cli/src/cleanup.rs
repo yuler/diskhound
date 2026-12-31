@@ -163,14 +163,24 @@ impl CleanupEstimate {
             });
 
         for entry in walker {
-            let Ok(dent) = entry else {
-                return Self::Unknown;
+            let dent = match entry {
+                Ok(d) => d,
+                Err(err)
+                    if err
+                        .io_error()
+                        .is_some_and(|io| io.kind() == ErrorKind::PermissionDenied) =>
+                {
+                    continue;
+                }
+                Err(_) => return Self::Unknown,
             };
             if dent.depth() == 0 {
                 continue;
             }
-            let Ok(meta) = fs::symlink_metadata(dent.path()) else {
-                return Self::Unknown;
+            let meta = match fs::symlink_metadata(dent.path()) {
+                Ok(m) => m,
+                Err(err) if err.kind() == ErrorKind::PermissionDenied => continue,
+                Err(_) => return Self::Unknown,
             };
             // Shared hard links may remain after removal. Never follow symlinks.
             if !meta.is_file() || meta.nlink() != 1 {
@@ -535,5 +545,33 @@ mod tests {
             CleanupEstimate::scan(root_str, true, None),
             CleanupEstimate::Bytes(0)
         );
+    }
+
+    #[test]
+    fn scan_skips_unreadable_nested_subdirectories() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let readable = dir.path().join("pkg.tar.zst");
+        fs::write(&readable, vec![1u8; 8192]).unwrap();
+        let expected = (fs::symlink_metadata(&readable).unwrap().blocks() as i64) * 512;
+        assert!(expected > 0);
+
+        let locked = dir.path().join("download-locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("partial"), vec![2u8; 4096]).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let result = CleanupEstimate::scan(dir.path().to_str().unwrap(), false, None);
+
+        // Restore permissions before TempDir drops.
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // When running as root (e.g. inside containers), 0o000 is still readable.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(result, CleanupEstimate::Bytes(expected));
+        } else {
+            assert!(matches!(result, CleanupEstimate::Bytes(b) if b >= expected));
+        }
     }
 }

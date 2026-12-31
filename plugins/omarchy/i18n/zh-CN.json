@@ -31,6 +31,7 @@
 
   "overview.volume": "卷 %1",
   "overview.available": "硬可用空间",
+  "overview.freeSpace": "可用空间",
   "overview.used": "已用 %1%",
   "overview.usedShort": "已用",
   "overview.swap": "交换区 %1 / %2",

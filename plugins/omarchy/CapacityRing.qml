@@ -2,26 +2,29 @@ import QtQuick
 import qs.Commons
 import "Helpers.js" as Helpers
 
-// Circular disk capacity ring (used in both the compact Popover and Dashboard Home tab).
+// 260° open-arc disk capacity gauge matching macOS HeadroomRingView
+// (used in both the compact Popover and Dashboard Home tab).
 Item {
   id: root
 
-  property real ringSize: 78
-  property real usedPct: 0
+  property real ringSize: 86
+  property real progress: 0
+  property string valueText: "—"
+  property string subtitle: ""
   property string level: "ok"
   property color foreground: Color.foreground
   property color dim: Qt.darker(foreground, 1.45)
   property string fontFamily: Style.font.family
-  property string subtitle: ""
 
   implicitWidth: ringSize
   implicitHeight: ringSize
   width: ringSize
   height: ringSize
 
-  onUsedPctChanged: canvas.requestPaint()
+  onProgressChanged: canvas.requestPaint()
   onLevelChanged: canvas.requestPaint()
   onForegroundChanged: canvas.requestPaint()
+  onRingSizeChanged: canvas.requestPaint()
 
   Canvas {
     id: canvas
@@ -38,24 +41,35 @@ Item {
 
       var cx = w / 2
       var cy = h / 2
-      var lw = Math.max(5, w * 0.095)
-      var r = Math.min(w, h) / 2 - lw / 2 - 1
-      var start = -Math.PI / 2
-      var frac = Math.max(0, Math.min(1, Number(root.usedPct || 0) / 100.0))
+      var lw = w >= 90 ? 4.0 : 3.5
+      var r = Math.min(w, h) / 2 - lw / 2 - 2
+      if (r <= 0) return
 
-      // Track
-      ctx.strokeStyle = Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.14)
+      // Mirror macOS HeadroomRingView: 260° clockwise arc starting at 140° (bottom-left).
+      var startRad = 140.0 * Math.PI / 180.0
+      var spanRad = 260.0 * Math.PI / 180.0
+      var frac = Math.max(0, Math.min(1, Number(root.progress || 0)))
+
       ctx.lineWidth = lw
       ctx.lineCap = "round"
+
+      // Dashed track
+      ctx.strokeStyle = Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
+      if (typeof ctx.setLineDash === "function") {
+        ctx.setLineDash([2, 5])
+      }
       ctx.beginPath()
-      ctx.arc(cx, cy, r, 0, Math.PI * 2, false)
+      ctx.arc(cx, cy, r, startRad, startRad + spanRad, false)
       ctx.stroke()
 
-      // Active arc
+      // Solid active arc in semantic zone color
+      if (typeof ctx.setLineDash === "function") {
+        ctx.setLineDash([])
+      }
       if (frac > 0.002) {
         ctx.strokeStyle = Helpers.zoneColor(root.level)
         ctx.beginPath()
-        ctx.arc(cx, cy, r, start, start + Math.PI * 2 * frac, false)
+        ctx.arc(cx, cy, r, startRad, startRad + spanRad * frac, false)
         ctx.stroke()
       }
     }
@@ -63,26 +77,33 @@ Item {
 
   Column {
     anchors.centerIn: parent
-    spacing: 0
+    width: Math.max(0, root.ringSize - 18)
+    spacing: 2
 
     Text {
-      anchors.horizontalCenter: parent.horizontalCenter
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
       textFormat: Text.PlainText
-      text: Math.round(Number(root.usedPct || 0)) + "%"
+      text: root.valueText
       color: root.foreground
       font.family: root.fontFamily
-      font.pixelSize: Math.max(12, Math.round(root.ringSize * 0.22))
+      font.pixelSize: Math.max(12, Math.round(root.ringSize * 0.21))
       font.bold: true
+      fontSizeMode: Text.HorizontalFit
+      minimumPixelSize: 10
+      elide: Text.ElideRight
     }
 
     Text {
       visible: root.subtitle.length > 0
-      anchors.horizontalCenter: parent.horizontalCenter
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
       textFormat: Text.PlainText
       text: root.subtitle
       color: root.dim
       font.family: root.fontFamily
-      font.pixelSize: Math.max(9, Math.round(root.ringSize * 0.13))
+      font.pixelSize: Math.max(9, Math.round(root.ringSize * 0.115))
+      elide: Text.ElideRight
     }
   }
 }

@@ -1,9 +1,10 @@
 // Linux built-in cleanup size estimators and tool availability checks.
+use std::env;
 use std::process::Command;
 
-use crate::cleanup::CleanupEstimate;
+use crate::cleanup::{CleanupEstimate, CleanupExecutor};
 use crate::config::CleanupRecipe;
-use crate::paths::expand_tilde;
+use crate::paths::{expand_tilde, real_home_dir};
 
 /// Measures reclaimable bytes for Linux built-in cleanup recipes.
 /// Returns `Some(estimate)` if this recipe ID is handled here, or `None` to fall back.
@@ -89,7 +90,13 @@ pub fn is_recipe_tool_available(recipe: &CleanupRecipe) -> bool {
 }
 
 fn run_quiet(bin: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(bin).args(args).output().ok()?;
+    let existing = env::var("PATH").unwrap_or_default();
+    let enriched = CleanupExecutor::enriched_path(&existing, &real_home_dir());
+    let out = Command::new(bin)
+        .args(args)
+        .env("PATH", enriched)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
