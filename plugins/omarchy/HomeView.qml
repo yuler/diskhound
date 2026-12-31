@@ -30,6 +30,11 @@ Flickable {
     return strings ? strings.t(key) : key
   }
 
+  function scrollBy(delta) {
+    var maxY = Math.max(0, contentHeight - height)
+    contentY = Math.max(0, Math.min(maxY, contentY + delta))
+  }
+
   readonly property var gauge: Helpers.evaluateGauge(
     client ? client.snapshot : null,
     client ? client.warningGB : 10,
@@ -69,7 +74,7 @@ Flickable {
             spacing: 12
 
             CapacityRing {
-              ringSize: 88
+              ringSize: 92
               progress: root.gauge.progress
               valueText: client && client.snapshot
                 ? Helpers.formatBytes(client.snapshot.hardAvailableBytes, root.unitMode)

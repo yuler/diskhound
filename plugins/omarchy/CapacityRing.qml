@@ -56,7 +56,7 @@ Item {
       // Dashed track
       ctx.strokeStyle = Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
       if (typeof ctx.setLineDash === "function") {
-        ctx.setLineDash([2, 5])
+        ctx.setLineDash([1.5, 7])
       }
       ctx.beginPath()
       ctx.arc(cx, cy, r, startRad, startRad + spanRad, false)
@@ -77,7 +77,7 @@ Item {
 
   Column {
     anchors.centerIn: parent
-    width: Math.max(0, root.ringSize - 18)
+    width: Math.max(0, root.ringSize - 26)
     spacing: 2
 
     Text {
@@ -87,10 +87,10 @@ Item {
       text: root.valueText
       color: root.foreground
       font.family: root.fontFamily
-      font.pixelSize: Math.max(12, Math.round(root.ringSize * 0.21))
+      font.pixelSize: Math.max(11, Math.round(root.ringSize * 0.16))
       font.bold: true
       fontSizeMode: Text.HorizontalFit
-      minimumPixelSize: 10
+      minimumPixelSize: 9
       elide: Text.ElideRight
     }
 
@@ -102,7 +102,7 @@ Item {
       text: root.subtitle
       color: root.dim
       font.family: root.fontFamily
-      font.pixelSize: Math.max(9, Math.round(root.ringSize * 0.115))
+      font.pixelSize: Math.max(8, Math.round(root.ringSize * 0.105))
       elide: Text.ElideRight
     }
   }

@@ -31,6 +31,12 @@ Rectangle {
     return strings ? strings.t(key) : key
   }
 
+  onVisibleChanged: {
+    if (visible) {
+      Qt.callLater(function() { nameField.forceActiveFocus() })
+    }
+  }
+
   onDraftChanged: {
     errorMsg = ""
     if (!draft) return
@@ -113,6 +119,7 @@ Rectangle {
       TextField {
         id: nameField
         width: parent.width
+        KeyNavigation.tab: cmdField
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
@@ -128,6 +135,8 @@ Rectangle {
       TextField {
         id: cmdField
         width: parent.width
+        KeyNavigation.tab: descField
+        KeyNavigation.backtab: nameField
         color: root.foreground
         font.family: "monospace"
         font.pixelSize: Style.font.caption
@@ -143,6 +152,8 @@ Rectangle {
       TextField {
         id: descField
         width: parent.width
+        KeyNavigation.tab: pathsField
+        KeyNavigation.backtab: cmdField
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
@@ -158,6 +169,8 @@ Rectangle {
       TextField {
         id: pathsField
         width: parent.width
+        KeyNavigation.tab: nameField
+        KeyNavigation.backtab: descField
         placeholderText: "~/.cache/example"
         color: root.foreground
         font.family: "monospace"

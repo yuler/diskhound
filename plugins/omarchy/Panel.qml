@@ -70,6 +70,25 @@ Panel {
     if (text === "r" && client && client.cliAvailable) {
       client.triggerScan()
       event.accepted = true
+      return
+    }
+    if (text === "1" || event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+      root.close()
+      root.openDashboard("home")
+      event.accepted = true
+      return
+    }
+    if (text === "2") {
+      root.close()
+      root.openDashboard("cleanups")
+      event.accepted = true
+      return
+    }
+    if (text === "3") {
+      root.close()
+      root.openDashboard("settings")
+      event.accepted = true
+      return
     }
   }
 

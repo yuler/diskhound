@@ -411,7 +411,7 @@ fn linux_default_recipes() -> Vec<CleanupRecipe> {
             "yay-cache",
             "Clean yay AUR Cache",
             "Remove cached AUR build artifacts and untracked sources in ~/.cache/yay.",
-            "yay -Sc --noconfirm",
+            "yay -Sca --noconfirm",
             vec!["~/.cache/yay"],
             CleanupRisk::Safe,
         ));
@@ -422,7 +422,7 @@ fn linux_default_recipes() -> Vec<CleanupRecipe> {
             "paru-cache",
             "Clean paru AUR Cache",
             "Remove cached AUR build artifacts in ~/.cache/paru.",
-            "paru -Sc --noconfirm",
+            "paru -Sca --noconfirm",
             vec!["~/.cache/paru"],
             CleanupRisk::Safe,
         ));

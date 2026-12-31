@@ -23,6 +23,22 @@ OverlayWindow {
   // Modal states (cleanup confirmation & recipe editor)
   property var confirmRecipe: null
   property var editingRecipe: null
+  property string confirmFocus: "run" // "cancel" | "run"
+
+  readonly property var tabOrder: ["home", "cleanups", "settings"]
+
+  onConfirmRecipeChanged: {
+    if (confirmRecipe !== null) {
+      confirmFocus = "run"
+    }
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+
+  onEditingRecipeChanged: {
+    if (editingRecipe === null && root.shown) {
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    }
+  }
 
   readonly property color surfaceBg: Commons.Color.background
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -82,16 +98,127 @@ OverlayWindow {
     }
   }
 
+  function switchTab(tabId) {
+    root.activeTab = String(tabId)
+    if (tabId === "cleanups" && client) client.refreshCleanups()
+    if (tabId === "settings" && client) {
+      client.refreshConfig()
+      if (root.settingsSection === "remote") client.refreshRemote()
+    }
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+
+  function _isTextInputFocused() {
+    var item = keyCatcher.Window ? keyCatcher.Window.activeFocusItem : null
+    if (!item) return false
+    return item.cursorPosition !== undefined && item.readOnly !== true
+  }
+
+  function _runConfirmed() {
+    var r = root.confirmRecipe
+    root.confirmRecipe = null
+    if (client && r) client.runCleanup(r)
+  }
+
+  function _handleKey(event) {
+    var key = event.key
+    var text = String(event.text || "")
+    var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+    var shift = (event.modifiers & Qt.ShiftModifier) !== 0
+
+    // 1. Recipe editor modal
+    if (root.editingRecipe !== null) {
+      if (key === Qt.Key_Escape) {
+        root.editingRecipe = null
+        event.accepted = true
+        return
+      }
+      if (ctrl && (key === Qt.Key_Return || key === Qt.Key_Enter)) {
+        recipeEditorModal.submit()
+        event.accepted = true
+        return
+      }
+      return
+    }
+
+    // 2. Cleanup confirmation modal
+    if (root.confirmRecipe !== null) {
+      if (key === Qt.Key_Escape) {
+        root.confirmRecipe = null
+        event.accepted = true
+      } else if (key === Qt.Key_Left || key === Qt.Key_Right || key === Qt.Key_Tab || key === Qt.Key_Backtab || text === "h" || text === "l") {
+        root.confirmFocus = (root.confirmFocus === "run") ? "cancel" : "run"
+        event.accepted = true
+      } else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
+        if (root.confirmFocus === "run") root._runConfirmed()
+        else root.confirmRecipe = null
+        event.accepted = true
+      }
+      return
+    }
+
+    // 3. Do not intercept typing when a TextField/TextInput in Settings is focused
+    if (root._isTextInputFocused()) {
+      if (key === Qt.Key_Escape) {
+        keyCatcher.forceActiveFocus()
+        event.accepted = true
+      }
+      return
+    }
+
+    // 4. Global Dashboard shortcuts
+    if (key === Qt.Key_Escape) {
+      root.close()
+      event.accepted = true
+      return
+    }
+    if (text === "1") { root.switchTab("home"); event.accepted = true; return }
+    if (text === "2") { root.switchTab("cleanups"); event.accepted = true; return }
+    if (text === "3") { root.switchTab("settings"); event.accepted = true; return }
+    if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
+      var idx = root.tabOrder.indexOf(root.activeTab)
+      if (idx < 0) idx = 0
+      var step = (shift || key === Qt.Key_Backtab) ? -1 : 1
+      var nextIdx = (idx + step + root.tabOrder.length) % root.tabOrder.length
+      root.switchTab(root.tabOrder[nextIdx])
+      event.accepted = true
+      return
+    }
+    if (text === "r" && client && client.cliAvailable && !client.scanning) {
+      client.triggerScan()
+      event.accepted = true
+      return
+    }
+
+    // 5. Per-tab navigation
+    if (root.activeTab === "home") {
+      if (key === Qt.Key_Down || text === "j") { homeView.scrollBy(48); event.accepted = true }
+      else if (key === Qt.Key_Up || text === "k") { homeView.scrollBy(-48); event.accepted = true }
+      else if (text === "m" || key === Qt.Key_Return || key === Qt.Key_Enter) {
+        root.settingsSection = "directories"
+        root.switchTab("settings")
+        event.accepted = true
+      }
+    } else if (root.activeTab === "cleanups") {
+      if (key === Qt.Key_Left || text === "h") { cleanupsView.moveSelection(-1, 0); event.accepted = true }
+      else if (key === Qt.Key_Right || text === "l") { cleanupsView.moveSelection(1, 0); event.accepted = true }
+      else if (key === Qt.Key_Up || text === "k") { cleanupsView.moveSelection(0, -1); event.accepted = true }
+      else if (key === Qt.Key_Down || text === "j") { cleanupsView.moveSelection(0, 1); event.accepted = true }
+      else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) { cleanupsView.runSelected(); event.accepted = true }
+      else if (text === "e") { cleanupsView.editSelected(); event.accepted = true }
+      else if (text === "n") { cleanupsView.newRecipe(); event.accepted = true }
+    } else if (root.activeTab === "settings") {
+      if (key === Qt.Key_Up || text === "k") { settingsView.moveSection(-1); event.accepted = true }
+      else if (key === Qt.Key_Down || text === "j") { settingsView.moveSection(1); event.accepted = true }
+    }
+  }
+
   Item {
     id: keyCatcher
     anchors.fill: parent
     focus: true
-
-    Keys.onEscapePressed: {
-      if (root.editingRecipe !== null) root.editingRecipe = null
-      else if (root.confirmRecipe !== null) root.confirmRecipe = null
-      else root.close()
-    }
+    Keys.priority: Keys.BeforeItem
+    Keys.onPressed: function(event) { root._handleKey(event) }
 
     // Centered floating Dashboard card (~700x470, Mac layout skeleton + Omarchy theme)
     Rectangle {
@@ -211,14 +338,7 @@ OverlayWindow {
                   MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                      root.activeTab = modelData.id
-                      if (modelData.id === "cleanups" && client) client.refreshCleanups()
-                      if (modelData.id === "settings" && client) {
-                        client.refreshConfig()
-                        if (root.settingsSection === "remote") client.refreshRemote()
-                      }
-                    }
+                    onClicked: root.switchTab(modelData.id)
                   }
                 }
               }
@@ -238,6 +358,7 @@ OverlayWindow {
           Layout.fillHeight: true
 
           HomeView {
+            id: homeView
             anchors.fill: parent
             anchors.margins: 16
             visible: root.activeTab === "home"
@@ -257,6 +378,7 @@ OverlayWindow {
           }
 
           CleanupsView {
+            id: cleanupsView
             anchors.fill: parent
             anchors.margins: 16
             visible: root.activeTab === "cleanups"
@@ -274,6 +396,7 @@ OverlayWindow {
           }
 
           SettingsView {
+            id: settingsView
             anchors.fill: parent
             anchors.margins: 14
             visible: root.activeTab === "settings"
@@ -394,6 +517,7 @@ OverlayWindow {
               Button {
                 text: root.t("action.cancel")
                 bordered: true
+                selected: root.confirmFocus === "cancel"
                 foreground: root.foreground
                 accent: root.accent
                 fontFamily: root.fontFamily
@@ -404,16 +528,12 @@ OverlayWindow {
               Button {
                 text: root.t("action.run")
                 bordered: true
-                selected: true
+                selected: root.confirmFocus === "run"
                 foreground: root.foreground
                 accent: root.urgent
                 fontFamily: root.fontFamily
                 fontSize: Style.font.caption
-                onClicked: {
-                  var r = root.confirmRecipe
-                  root.confirmRecipe = null
-                  if (client && r) client.runCleanup(r)
-                }
+                onClicked: root._runConfirmed()
               }
             }
           }
@@ -422,6 +542,7 @@ OverlayWindow {
 
       // --- Recipe Editor Modal ---
       RecipeEditorModal {
+        id: recipeEditorModal
         visible: root.editingRecipe !== null
         anchors.fill: parent
         draft: root.editingRecipe

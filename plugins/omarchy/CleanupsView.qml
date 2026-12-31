@@ -25,6 +25,8 @@ ColumnLayout {
   signal runRequested(var recipe)
   signal editRequested(var draft)
 
+  property int selectedIndex: 0
+
   spacing: 10
 
   function t(key) {
@@ -59,6 +61,64 @@ ColumnLayout {
     }
     if (measured === 0) return "—"
     return root.t("cleanups.reclaimable").arg(Helpers.formatBytes(sum, root.unitMode))
+  }
+
+  onVisibleRecipesChanged: {
+    if (visibleRecipes.length === 0) selectedIndex = 0
+    else if (selectedIndex >= visibleRecipes.length) selectedIndex = visibleRecipes.length - 1
+    else if (selectedIndex < 0) selectedIndex = 0
+  }
+
+  function moveSelection(dx, dy) {
+    var n = visibleRecipes.length
+    if (n <= 0) return
+    var next = selectedIndex + dx + dy * 2
+    if (next < 0) next = 0
+    if (next >= n) next = n - 1
+    selectedIndex = next
+    _ensureSelectedVisible()
+  }
+
+  function _ensureSelectedVisible() {
+    var row = Math.floor(selectedIndex / 2)
+    var cardItem = cardRepeater.itemAt(selectedIndex)
+    if (!cardItem) return
+    var topY = cardItem.y
+    var botY = cardItem.y + cardItem.height
+    if (topY < cleanupsFlick.contentY) {
+      cleanupsFlick.contentY = Math.max(0, topY)
+    } else if (botY > cleanupsFlick.contentY + cleanupsFlick.height) {
+      var maxY = Math.max(0, cleanupsFlick.contentHeight - cleanupsFlick.height)
+      cleanupsFlick.contentY = Math.min(maxY, botY - cleanupsFlick.height + 8)
+    }
+  }
+
+  function runSelected() {
+    if (!client || client.runningRecipeId !== "") return
+    if (selectedIndex < 0 || selectedIndex >= visibleRecipes.length) return
+    var item = visibleRecipes[selectedIndex]
+    if (item && item.recipe) root.runRequested(item.recipe)
+  }
+
+  function editSelected() {
+    if (!client || client.runningRecipeId !== "") return
+    if (selectedIndex < 0 || selectedIndex >= visibleRecipes.length) return
+    var item = visibleRecipes[selectedIndex]
+    if (item && item.recipe) root.editRequested(Object.assign({ isNew: false }, item.recipe))
+  }
+
+  function newRecipe() {
+    if (!client || client.runningRecipeId !== "") return
+    root.editRequested({
+      isNew: true,
+      id: "",
+      name: "",
+      description: "",
+      command: "",
+      targetPaths: [],
+      risk: "safe",
+      pinnedQuickAction: false
+    })
   }
 
   function estimateLabel(item) {
@@ -154,6 +214,7 @@ ColumnLayout {
 
   // 2-column grid of cleanup cards
   Flickable {
+    id: cleanupsFlick
     visible: root.visibleRecipes.length > 0
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -173,22 +234,33 @@ ColumnLayout {
       readonly property real cardWidth: Math.floor((width - columnSpacing) / 2)
 
       Repeater {
+        id: cardRepeater
         model: root.visibleRecipes
 
         Rectangle {
           required property var modelData
+          required property int index
           readonly property var recipe: modelData.recipe || ({})
           readonly property string recipeId: String(recipe.id || "")
           readonly property bool isRunning: client !== null && client.runningRecipeId === recipeId
+          readonly property bool isSelected: root.selectedIndex === index
           readonly property var feedback: (client && client.recipeFeedback) ? client.recipeFeedback[recipeId] : null
           readonly property bool isSudo: Helpers.requiresSudo(recipe.command)
 
           width: grid.cardWidth
           implicitHeight: cardCol.implicitHeight + 20
           radius: Math.max(6, Style.cornerRadius)
-          color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.04)
-          border.width: 1
-          border.color: root.borderColor
+          color: isSelected
+            ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.08)
+            : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.04)
+          border.width: isSelected ? 1.5 : 1
+          border.color: isSelected ? root.accent : root.borderColor
+
+          MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: root.selectedIndex = index
+          }
 
           Column {
             id: cardCol
