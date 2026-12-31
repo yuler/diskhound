@@ -30,7 +30,17 @@ Flickable {
     return strings ? strings.t(key) : key
   }
 
-  readonly property string levelStr: client ? String(client.level || "ok") : "ok"
+  function scrollBy(delta) {
+    var maxY = Math.max(0, contentHeight - height)
+    contentY = Math.max(0, Math.min(maxY, contentY + delta))
+  }
+
+  readonly property var gauge: Helpers.evaluateGauge(
+    client ? client.snapshot : null,
+    client ? client.warningGB : 10,
+    client ? client.criticalGB : 5
+  )
+  readonly property string levelStr: client ? String(client.level || gauge.level || "ok") : "ok"
   readonly property color statusColor: Helpers.zoneColor(levelStr)
 
   Column {
@@ -64,13 +74,16 @@ Flickable {
             spacing: 12
 
             CapacityRing {
-              ringSize: 78
-              usedPct: client && client.snapshot ? Helpers.usedPercentage(client.snapshot) : 0
+              ringSize: 92
+              progress: root.gauge.progress
+              valueText: client && client.snapshot
+                ? Helpers.formatBytes(client.snapshot.hardAvailableBytes, root.unitMode)
+                : "—"
+              subtitle: root.t("overview.freeSpace")
               level: root.levelStr
               foreground: root.foreground
               dim: root.dim
               fontFamily: root.fontFamily
-              subtitle: root.t("overview.usedShort")
             }
 
             Column {
@@ -82,11 +95,11 @@ Flickable {
                 Text {
                   textFormat: Text.PlainText
                   text: client && client.snapshot
-                    ? Helpers.formatBytes(client.snapshot.hardAvailableBytes, root.unitMode)
+                    ? root.t("overview.used").arg(Math.round(Helpers.usedPercentage(client.snapshot)))
                     : root.t("status.loading")
                   color: root.foreground
                   font.family: root.fontFamily
-                  font.pixelSize: Style.font.body + 4
+                  font.pixelSize: Style.font.body + 2
                   font.bold: true
                 }
 

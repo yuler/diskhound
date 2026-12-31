@@ -19,6 +19,17 @@ RowLayout {
 
   signal sectionSelected(string sec)
 
+  readonly property var sectionIds: ["general", "monitoring", "directories", "alerts", "remote", "config"]
+
+  function moveSection(delta) {
+    var idx = sectionIds.indexOf(root.section)
+    if (idx < 0) idx = 0
+    var next = Math.max(0, Math.min(sectionIds.length - 1, idx + delta))
+    if (sectionIds[next] !== root.section) {
+      root.sectionSelected(sectionIds[next])
+    }
+  }
+
   spacing: 0
 
   function t(key) {

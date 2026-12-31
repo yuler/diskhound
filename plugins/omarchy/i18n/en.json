@@ -31,6 +31,7 @@
 
   "overview.volume": "Volume %1",
   "overview.available": "Hard Available",
+  "overview.freeSpace": "Free space",
   "overview.used": "%1% used",
   "overview.usedShort": "used",
   "overview.swap": "Swap %1 / %2",

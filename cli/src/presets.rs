@@ -411,7 +411,7 @@ fn linux_default_recipes() -> Vec<CleanupRecipe> {
             "yay-cache",
             "Clean yay AUR Cache",
             "Remove cached AUR build artifacts and untracked sources in ~/.cache/yay.",
-            "yay -Sc --noconfirm",
+            "yay -Sca --noconfirm",
             vec!["~/.cache/yay"],
             CleanupRisk::Safe,
         ));
@@ -422,7 +422,7 @@ fn linux_default_recipes() -> Vec<CleanupRecipe> {
             "paru-cache",
             "Clean paru AUR Cache",
             "Remove cached AUR build artifacts in ~/.cache/paru.",
-            "paru -Sc --noconfirm",
+            "paru -Sca --noconfirm",
             vec!["~/.cache/paru"],
             CleanupRisk::Safe,
         ));
@@ -504,10 +504,10 @@ fn linux_default_recipes() -> Vec<CleanupRecipe> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn command_exists(bin: &str) -> bool {
-    let Some(path_var) = env::var_os("PATH") else {
-        return false;
-    };
-    env::split_paths(&path_var).any(|dir| {
+    let existing = env::var("PATH").unwrap_or_default();
+    let enriched =
+        crate::cleanup::CleanupExecutor::enriched_path(&existing, &crate::paths::real_home_dir());
+    env::split_paths(&enriched).any(|dir| {
         let candidate = dir.join(bin);
         is_executable(&candidate)
     })
